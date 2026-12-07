@@ -152,6 +152,20 @@ Rails.application.routes.draw do
       get  "admin/accounts",     to: "admin#accounts"
       post "admin/impersonate",  to: "admin#impersonate"
 
+      # ASC-7: herramientas del cromo (MCP). Solo service account; escrituras auditadas e idempotentes, sin borrados.
+      scope "cromo", controller: "cromo", as: "cromo" do
+        get  "transactions",                 action: :transactions
+        get  "period_summary",               action: :period_summary
+        get  "budget",                       action: :budget
+        post "transactions/:id/confirm",     action: :confirm_transaction
+        post "transactions/:id/reclassify",  action: :reclassify_transaction
+        post "expenses",                     action: :create_expense
+        post "incomes",                      action: :create_income
+        post "debts",                        action: :upsert_debt
+        post "recurring_obligations",        action: :upsert_obligation
+        post "budgets",                      action: :set_budget
+      end
+
       # Agent internals — solo service account, sin X-Account-Id
       get  "agent/accounts/active",     to: "agent#active_accounts"
       get  "agent/accounts/demo",       to: "agent#demo_account"   # ASC-4: cuenta demo para el cromo

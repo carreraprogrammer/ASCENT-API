@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.0].define(version: 2026_12_07_000006) do
+ActiveRecord::Schema[8.0].define(version: 2026_12_07_150000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -107,6 +107,26 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_07_000006) do
     t.index ["account_id", "consumed_at"], name: "index_agent_ui_events_on_account_id_and_consumed_at"
     t.index ["account_id"], name: "index_agent_ui_events_on_account_id"
     t.index ["session_id"], name: "index_agent_ui_events_on_session_id"
+  end
+
+  create_table "audit_events", force: :cascade do |t|
+    t.bigint "account_id", null: false
+    t.bigint "service_account_id"
+    t.string "actor", null: false
+    t.string "client_id"
+    t.string "tool", null: false
+    t.string "record_type"
+    t.string "record_id"
+    t.jsonb "before"
+    t.jsonb "after"
+    t.string "idempotency_key"
+    t.string "request_fingerprint"
+    t.integer "response_status"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["account_id", "created_at"], name: "index_audit_events_on_account_id_and_created_at"
+    t.index ["account_id", "idempotency_key"], name: "index_audit_events_on_account_id_and_idempotency_key", unique: true, where: "(idempotency_key IS NOT NULL)"
+    t.index ["record_type", "record_id"], name: "index_audit_events_on_record_type_and_record_id"
   end
 
   create_table "balance_adjustments", force: :cascade do |t|
