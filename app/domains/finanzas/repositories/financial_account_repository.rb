@@ -1,0 +1,164 @@
+module Finanzas
+  module Repositories
+    # ASC-6: cuentas de dinero (financial_accounts) y sus saldos en su propia moneda.
+    class FinancialAccountRepository
+      DEFAULT_NAME = "Principal".freeze
+
+      def all_for(account_id:, include_archived: false)
+        scope = ::FinancialAccount.where(account_id: account_id)
+        scope = scope.active unless include_archived
+        scope.order(is_default: :desc, created_at: :asc).map { |r| to_h(r) }
+      end
+
+      def find(id, account_id:)
+        record = ::FinancialAccount.find_by(id: id, account_id: account_id)
+        raise Finanzas::Errors::FinancialAccountNotFound, "Cuenta #{id} no encontrada" unless record
+
+        to_h(record)
+      end
+
+      def default_for(account_id:)
+        record = ::FinancialAccount.find_by(account_id: account_id, is_default: true)
+        record && to_h(record)
+      end
+
+      # La cuenta Principal (COP, activo) existe siempre que se usan cuentas: es la dueña de todas
+      # las transacciones sin financial_account_id. Se crea al vuelo, nunca en una migración.
+      def ensure_default!(account_id:)
+        existing = default_for(account_id: account_id)
+        return existing if existing
+
+        name = ::FinancialAccount.where(account_id: account_id).where("LOWER(name) = ?", DEFAULT_NAME.downcase).exists? ? "#{DEFAULT_NAME} COP" : DEFAULT_NAME
+        to_h(::FinancialAccount.create!(account_id: account_id, name: name, currency: FinancialAccount::MAIN_CURRENCY,
+                                        kind: "asset", is_default: true))
+      rescue ActiveRecord::RecordNotUnique
+        default_for(account_id: account_id)
+      end
+
+      # Única cuenta activa en esa moneda (para agentes que solo saben "USD").
+      def find_unique_by_currency(account_id:, currency:)
+        records = ::FinancialAccount.active.where(account_id: account_id, currency: currency.to_s.upcase).to_a
+        if records.empty?
+          raise Finanzas::Errors::CurrencyError.new("No hay una cuenta activa en #{currency}; créala primero", code: "no_account_for_currency")
+        end
+        if records.size > 1
+          raise Finanzas::Errors::CurrencyError.new("Hay varias cuentas en #{currency}; indica cuál", code: "ambiguous_account_for_currency")
+        end
+
+        to_h(records.first)
+      end
+
+      def create(account_id:, name:, currency:, kind:, institution: nil)
+        to_h(::FinancialAccount.create!(account_id: account_id, name: name, currency: currency.to_s.upcase,
+                                        kind: kind, institution: institution))
+      rescue ActiveRecord::RecordInvalid => e
+        raise Finanzas::Errors::CurrencyError.new(e.record.errors.full_messages.join(", "))
+      rescue ActiveRecord::RecordNotUnique
+        raise Finanzas::Errors::CurrencyError.new("Ya existe una cuenta con ese nombre")
+      end
+
+      def update(id, account_id:, attrs:)
+        record = ::FinancialAccount.find_by(id: id, account_id: account_id)
+        raise Finanzas::Errors::FinancialAccountNotFound, "Cuenta #{id} no encontrada" unless record
+
+        attrs = attrs.dup
+        attrs[:currency] = attrs[:currency].to_s.upcase if attrs.key?(:currency)
+        if attrs.key?(:archived)
+          archived = ActiveModel::Type::Boolean.new.cast(attrs.delete(:archived))
+          attrs[:archived_at] = archived ? (record.archived_at || Time.current) : nil
+        end
+        if attrs[:currency].present? && attrs[:currency] != record.currency && movements?(record)
+          raise Finanzas::Errors::CurrencyError.new("No se puede cambiar la moneda de una cuenta con movimientos", code: "currency_locked")
+        end
+        if record.is_default && (attrs[:currency].present? && attrs[:currency] != FinancialAccount::MAIN_CURRENCY)
+          raise Finanzas::Errors::CurrencyError.new("La cuenta Principal siempre está en COP", code: "currency_locked")
+        end
+
+        record.update!(attrs)
+        to_h(record)
+      rescue ActiveRecord::RecordInvalid => e
+        raise Finanzas::Errors::CurrencyError.new(e.record.errors.full_messages.join(", "))
+      end
+
+      # Saldos en la moneda de cada cuenta: { financial_account_id => BigDecimal }.
+      # La Principal conserva la definición histórica del saldo (TransactionRepository: solo meses
+      # con gasto confirmado) sobre las transacciones COP sin cuenta o suyas, para que el saldo de
+      # hoy no cambie. Las demás suman sus transacciones confirmadas en su moneda. Todas suman sus
+      # ajustes y traslados. Si la Principal aún no existe, su saldo va en la llave :default.
+      def native_balances(account_id:)
+        records = ::FinancialAccount.where(account_id: account_id).to_a
+        default = records.find(&:is_default)
+        default_key = default&.id || :default
+        balances = Hash.new { |h, k| h[k] = BigDecimal("0") }
+        balances[default_key] += legacy_default_balance(account_id, default&.id)
+
+        others = records.reject(&:is_default).map(&:id)
+        if others.any?
+          ::Transaction.where(account_id: account_id, status: "confirmed", financial_account_id: others)
+                       .group(:financial_account_id, :transaction_type)
+                       .sum(Arel.sql("COALESCE(original_amount, amount)"))
+                       .each { |(fa_id, type), sum| balances[fa_id] += (type == "income" ? sum.to_d : -sum.to_d) }
+          ::BalanceAdjustment.where(account_id: account_id, financial_account_id: others)
+                             .group(:financial_account_id)
+                             .sum(Arel.sql("COALESCE(original_amount, amount)"))
+                             .each { |fa_id, sum| balances[fa_id] += sum.to_d }
+        end
+
+        ::AccountTransfer.where(account_id: account_id).find_each do |t|
+          fee = t.fee_amount_cop.to_d
+          balances[t.to_financial_account_id]   += t.to_amount + (t.fee_side == "to" ? fee : 0)
+          balances[t.from_financial_account_id] -= t.from_amount - (t.fee_side == "from" ? fee : 0)
+        end
+
+        records.each { |r| balances[r.id] } # cuentas sin movimientos quedan en 0
+        balances
+      end
+
+      def movements?(record)
+        ::Transaction.where(financial_account_id: record.id).exists? ||
+          ::BalanceAdjustment.where(financial_account_id: record.id).exists? ||
+          ::AccountTransfer.where(from_financial_account_id: record.id).or(::AccountTransfer.where(to_financial_account_id: record.id)).exists?
+      end
+
+      private
+
+      def legacy_default_balance(account_id, default_id)
+        rows = ::Transaction
+          .where(account_id: account_id, status: "confirmed", currency: FinancialAccount::MAIN_CURRENCY,
+                 financial_account_id: [ nil, default_id ].uniq)
+          .group(:year, :month, :transaction_type)
+          .sum(:amount)
+
+        months_with_expense = rows.each_with_object(Set.new) do |((year, month, type), _amount), set|
+          set << [ year, month ] if type == "expense"
+        end
+
+        from_transactions = rows.sum do |(year, month, type), amount|
+          next 0 unless months_with_expense.include?([ year, month ])
+
+          type == "income" ? amount.to_i : -amount.to_i
+        end
+
+        adjustments = ::BalanceAdjustment
+          .where(account_id: account_id, currency: FinancialAccount::MAIN_CURRENCY, financial_account_id: [ nil, default_id ].uniq)
+          .sum(:amount).to_i
+
+        BigDecimal(from_transactions + adjustments)
+      end
+
+      def to_h(record)
+        {
+          id: record.id,
+          account_id: record.account_id,
+          name: record.name,
+          currency: record.currency,
+          kind: record.kind,
+          institution: record.institution,
+          is_default: record.is_default,
+          archived: record.archived_at.present?,
+          created_at: record.created_at
+        }
+      end
+    end
+  end
+end

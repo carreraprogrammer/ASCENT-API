@@ -93,7 +93,9 @@ module Api
         year  = params[:year]  || Time.now.year
         repo = Finanzas::Repositories::TransactionRepository.new
         result = repo.balance(account_id: current_account.id, month: month, year: year)
-        render json: { data: result.merge(account_confirmed_balance: repo.confirmed_balance(account_id: current_account.id)) }
+        # ASC-6: consolidado en COP (cuentas en otra moneda a la TRM de hoy).
+        consolidated = Finanzas::Interactors::AccountBalances.new.call(account_id: current_account.id)
+        render json: { data: result.merge(account_confirmed_balance: consolidated[:total_cop]) }
       end
 
       def show
@@ -140,7 +142,8 @@ module Api
           "[TransactionsController#create] invalid raw_date=#{params[:date].inspect} " \
           "amount=#{params[:amount].inspect} detail=#{e.message.inspect}"
         )
-        render json: { errors: [ { status: "422", title: "Invalid Transaction", detail: e.message } ] },
+        render json: { errors: [ { status: "422", title: "Invalid Transaction", detail: e.message,
+                                   code: e.respond_to?(:code) ? e.code : "validation_error" } ] },
                status: :unprocessable_entity
       end
 
@@ -192,7 +195,7 @@ module Api
         rescue Finanzas::Errors::DuplicateTransaction => e
           errors << { index: index, status: "409", detail: e.message, existing_id: e.existing_id }
         rescue Finanzas::Errors::InvalidTransaction => e
-          errors << { index: index, status: "422", detail: e.message }
+          errors << { index: index, status: "422", detail: e.message, code: e.respond_to?(:code) ? e.code : "validation_error" }
         end
 
         Rails.logger.info(
@@ -222,6 +225,7 @@ module Api
           :source, :status, :payment_source,
           :debt_id, :recurring_obligation_id, :income_source_id, :sinking_fund_id, :savings_goal_id,
           :covers_period_month, :covers_period_year,
+          :financial_account_id, :currency, :original_amount, :exchange_rate,
           metadata: {}
         ).to_h.symbolize_keys
         category_repo.resolve_codes(p, account_id: current_account.id)
@@ -235,6 +239,7 @@ module Api
             :source, :status, :payment_source,
             :debt_id, :recurring_obligation_id, :income_source_id, :sinking_fund_id, :savings_goal_id,
             :covers_period_month, :covers_period_year,
+            :financial_account_id, :currency, :original_amount, :exchange_rate,
             metadata: {}
           ).to_h.symbolize_keys
           category_repo.resolve_codes(p, account_id: current_account.id)
@@ -248,6 +253,7 @@ module Api
           :payment_source, :debt_id, :recurring_obligation_id,
           :income_source_id, :sinking_fund_id, :savings_goal_id,
           :covers_period_month, :covers_period_year,
+          :financial_account_id, :currency, :original_amount, :exchange_rate,
           metadata: {}
         ).to_h.symbolize_keys
         category_repo.resolve_codes(p, account_id: current_account.id)

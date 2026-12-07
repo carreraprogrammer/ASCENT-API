@@ -27,11 +27,18 @@ module Api
         # desincronizarse (un write que se salta el repo, o la regla de meses
         # solo-ingreso) y ya causó un margen libre falso de -$4M. El cálculo
         # autoritativo respeta la misma definición que el seed de la migración.
-        account_confirmed_balance     = txn_repo.confirmed_balance(account_id: account_id)
+        # ASC-6: consolidado en COP; las cuentas en otra moneda entran a la TRM de hoy y se indica.
+        consolidated                  = Finanzas::Interactors::AccountBalances.new.call(account_id: account_id)
+        account_confirmed_balance     = consolidated[:total_cop]
         carryover_from_previous_month = account_confirmed_balance - balance[:balance_confirmed].to_i
         balance = balance.merge(
           carryover_from_previous_month: carryover_from_previous_month,
-          net_balance: account_confirmed_balance
+          net_balance: account_confirmed_balance,
+          foreign_currency: {
+            includes_foreign: consolidated[:foreign].any?,
+            note: consolidated[:note],
+            accounts: consolidated[:foreign].map { |a| a.slice(:id, :name, :currency, :balance, :balance_cop, :exchange_rate) }
+          }
         )
 
         confirmed_balance = account_confirmed_balance

@@ -15,6 +15,7 @@ class IncomeSource < ApplicationRecord
   validates :expected_amount,   numericality: { greater_than: 0 }
   validates :classification, inclusion: { in: CLASSIFICATIONS }, allow_nil: true
   validates :cadence, inclusion: { in: CADENCES }, allow_nil: true
+  validates :currency, inclusion: { in: FinancialAccount::CURRENCIES }
   validates :reliability_score, numericality: { in: 0..100 }, allow_nil: true
   validate  :day_range_valid
 

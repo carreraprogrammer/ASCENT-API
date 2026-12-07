@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.0].define(version: 2026_11_19_000000) do
+ActiveRecord::Schema[8.0].define(version: 2026_12_07_000006) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -26,6 +26,32 @@ ActiveRecord::Schema[8.0].define(version: 2026_11_19_000000) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.index ["account_id"], name: "index_account_progress_on_account_id", unique: true
+  end
+
+  create_table "account_transfers", force: :cascade do |t|
+    t.bigint "account_id", null: false
+    t.bigint "from_financial_account_id", null: false
+    t.bigint "to_financial_account_id", null: false
+    t.decimal "from_amount", precision: 15, scale: 2, null: false
+    t.decimal "to_amount", precision: 15, scale: 2, null: false
+    t.date "date", null: false
+    t.integer "year", null: false
+    t.integer "month", null: false
+    t.string "description"
+    t.decimal "reference_rate", precision: 14, scale: 4
+    t.integer "fee_amount_cop", default: 0, null: false
+    t.string "fee_side"
+    t.bigint "fee_transaction_id"
+    t.string "client_key", null: false
+    t.jsonb "metadata", default: {}, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["account_id", "client_key"], name: "index_account_transfers_on_account_id_and_client_key", unique: true
+    t.index ["account_id", "year", "month"], name: "index_account_transfers_on_account_id_and_year_and_month"
+    t.index ["account_id"], name: "index_account_transfers_on_account_id"
+    t.index ["fee_transaction_id"], name: "index_account_transfers_on_fee_transaction_id"
+    t.index ["from_financial_account_id"], name: "index_account_transfers_on_from_financial_account_id"
+    t.index ["to_financial_account_id"], name: "index_account_transfers_on_to_financial_account_id"
   end
 
   create_table "accounts", force: :cascade do |t|
@@ -83,6 +109,23 @@ ActiveRecord::Schema[8.0].define(version: 2026_11_19_000000) do
     t.index ["session_id"], name: "index_agent_ui_events_on_session_id"
   end
 
+  create_table "balance_adjustments", force: :cascade do |t|
+    t.bigint "account_id", null: false
+    t.date "date", null: false
+    t.integer "amount", null: false
+    t.string "description", null: false
+    t.jsonb "metadata", default: {}, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.bigint "financial_account_id"
+    t.string "currency", limit: 3, default: "COP", null: false
+    t.decimal "original_amount", precision: 15, scale: 2
+    t.string "client_key"
+    t.index ["account_id", "client_key"], name: "index_balance_adjustments_on_account_id_and_client_key", unique: true, where: "(client_key IS NOT NULL)"
+    t.index ["account_id"], name: "index_balance_adjustments_on_account_id"
+    t.index ["financial_account_id"], name: "index_balance_adjustments_on_financial_account_id"
+  end
+
   create_table "budget_categories", force: :cascade do |t|
     t.bigint "account_id", null: false
     t.string "code", null: false
@@ -95,17 +138,6 @@ ActiveRecord::Schema[8.0].define(version: 2026_11_19_000000) do
     t.datetime "updated_at", null: false
     t.index ["account_id", "code"], name: "index_budget_categories_on_account_id_and_code", unique: true
     t.index ["account_id"], name: "index_budget_categories_on_account_id"
-  end
-
-  create_table "balance_adjustments", force: :cascade do |t|
-    t.bigint "account_id", null: false
-    t.date "date", null: false
-    t.integer "amount", null: false
-    t.string "description", null: false
-    t.jsonb "metadata", default: {}, null: false
-    t.datetime "created_at", null: false
-    t.datetime "updated_at", null: false
-    t.index ["account_id"], name: "index_balance_adjustments_on_account_id"
   end
 
   create_table "budgets", force: :cascade do |t|
@@ -243,6 +275,18 @@ ActiveRecord::Schema[8.0].define(version: 2026_11_19_000000) do
     t.index ["status"], name: "index_error_reports_on_status"
   end
 
+  create_table "exchange_rates", force: :cascade do |t|
+    t.string "currency", limit: 3, null: false
+    t.date "date", null: false
+    t.decimal "rate", precision: 14, scale: 4, null: false
+    t.date "source_date", null: false
+    t.boolean "fallback", default: false, null: false
+    t.string "source", default: "trm", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["currency", "date"], name: "index_exchange_rates_on_currency_and_date", unique: true
+  end
+
   create_table "feature_flags", force: :cascade do |t|
     t.bigint "account_id", null: false
     t.string "feature_key", null: false
@@ -252,6 +296,22 @@ ActiveRecord::Schema[8.0].define(version: 2026_11_19_000000) do
     t.datetime "updated_at", null: false
     t.index ["account_id", "feature_key"], name: "index_feature_flags_on_account_id_and_feature_key", unique: true
     t.index ["account_id"], name: "index_feature_flags_on_account_id"
+  end
+
+  create_table "financial_accounts", force: :cascade do |t|
+    t.bigint "account_id", null: false
+    t.string "name", null: false
+    t.string "currency", limit: 3, default: "COP", null: false
+    t.string "kind", default: "asset", null: false
+    t.string "institution"
+    t.boolean "is_default", default: false, null: false
+    t.datetime "archived_at"
+    t.jsonb "metadata", default: {}, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["account_id", "name"], name: "index_financial_accounts_on_account_id_and_name", unique: true
+    t.index ["account_id"], name: "index_financial_accounts_on_account_id"
+    t.index ["account_id"], name: "index_financial_accounts_one_default", unique: true, where: "is_default"
   end
 
   create_table "financial_contexts", force: :cascade do |t|
@@ -313,6 +373,8 @@ ActiveRecord::Schema[8.0].define(version: 2026_11_19_000000) do
     t.datetime "last_confirmed_at"
     t.string "evidence_source"
     t.text "notes"
+    t.string "currency", limit: 3, default: "COP", null: false
+    t.decimal "expected_amount_native", precision: 15, scale: 2
     t.index ["account_id", "active"], name: "index_income_sources_on_account_id_and_active"
     t.index ["account_id", "classification"], name: "index_income_sources_on_account_id_and_classification"
     t.index ["account_id"], name: "index_income_sources_on_account_id"
@@ -593,6 +655,10 @@ ActiveRecord::Schema[8.0].define(version: 2026_11_19_000000) do
     t.integer "covers_period_month"
     t.integer "covers_period_year"
     t.bigint "savings_goal_id"
+    t.bigint "financial_account_id"
+    t.string "currency", limit: 3, default: "COP", null: false
+    t.decimal "original_amount", precision: 15, scale: 2
+    t.decimal "exchange_rate", precision: 14, scale: 4
     t.index ["account_id", "covers_period_year", "covers_period_month"], name: "index_transactions_on_account_covers_period", where: "(covers_period_month IS NOT NULL)"
     t.index ["account_id", "debt_id", "year", "month"], name: "index_transactions_on_account_debt_period"
     t.index ["account_id", "income_source_id", "year", "month"], name: "index_transactions_on_account_income_source_period"
@@ -605,6 +671,7 @@ ActiveRecord::Schema[8.0].define(version: 2026_11_19_000000) do
     t.index ["account_id"], name: "index_transactions_on_account_id"
     t.index ["category_id"], name: "index_transactions_on_category_id"
     t.index ["debt_id"], name: "index_transactions_on_debt_id"
+    t.index ["financial_account_id"], name: "index_transactions_on_financial_account_id"
     t.index ["income_source_id"], name: "index_transactions_on_income_source_id"
     t.index ["recurring_obligation_id"], name: "index_transactions_on_recurring_obligation_id"
     t.index ["savings_goal_id"], name: "index_transactions_on_savings_goal_id"
@@ -672,11 +739,16 @@ ActiveRecord::Schema[8.0].define(version: 2026_11_19_000000) do
     t.index ["account_id"], name: "index_xp_events_on_account_id"
   end
 
-  add_foreign_key "balance_adjustments", "accounts"
   add_foreign_key "account_progress", "accounts"
+  add_foreign_key "account_transfers", "accounts"
+  add_foreign_key "account_transfers", "financial_accounts", column: "from_financial_account_id"
+  add_foreign_key "account_transfers", "financial_accounts", column: "to_financial_account_id"
+  add_foreign_key "account_transfers", "transactions", column: "fee_transaction_id"
   add_foreign_key "accounts", "users", column: "owner_user_id"
   add_foreign_key "agent_insights", "accounts"
   add_foreign_key "agent_ui_events", "accounts"
+  add_foreign_key "balance_adjustments", "accounts"
+  add_foreign_key "balance_adjustments", "financial_accounts"
   add_foreign_key "budget_categories", "accounts"
   add_foreign_key "budgets", "accounts"
   add_foreign_key "budgets", "categories"
@@ -695,6 +767,7 @@ ActiveRecord::Schema[8.0].define(version: 2026_11_19_000000) do
   add_foreign_key "delegations", "users"
   add_foreign_key "email_connections", "accounts"
   add_foreign_key "feature_flags", "accounts"
+  add_foreign_key "financial_accounts", "accounts"
   add_foreign_key "financial_contexts", "accounts"
   add_foreign_key "financial_contexts", "users"
   add_foreign_key "income_source_schedules", "income_sources"
@@ -726,6 +799,7 @@ ActiveRecord::Schema[8.0].define(version: 2026_11_19_000000) do
   add_foreign_key "transactions", "accounts"
   add_foreign_key "transactions", "categories"
   add_foreign_key "transactions", "debts"
+  add_foreign_key "transactions", "financial_accounts"
   add_foreign_key "transactions", "income_sources"
   add_foreign_key "transactions", "recurring_obligations"
   add_foreign_key "transactions", "savings_goals"

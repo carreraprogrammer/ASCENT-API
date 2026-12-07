@@ -62,6 +62,8 @@ module Api
           :notes,
           :is_variable,
           :active,
+          :currency,               # ASC-6
+          :expected_amount_native, # ASC-6: monto en la moneda de la fuente; expected_amount sigue en COP
           schedules: [ :ordinal, :label, :expected_day_from, :expected_day_to, :expected_amount ]
         ).to_h.symbolize_keys
       end

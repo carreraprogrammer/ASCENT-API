@@ -79,6 +79,14 @@ Rails.application.routes.draw do
         end
       end
       resources :income_sources,       only: [ :index, :create, :update, :destroy ]
+      # ASC-6: cuentas en varias monedas
+      resources :financial_accounts,   only: [ :index, :create, :update ] do
+        member do
+          post :initial_balance
+        end
+      end
+      resources :account_transfers,    only: [ :index, :create ]
+      get "exchange_rates", to: "exchange_rates#show"
       resources :recurring_obligations, only: [ :index, :create, :update, :destroy ]
       resources :planned_expenses,     only: [ :index, :create, :update, :destroy ]
       resources :savings_goals,        only: [ :index, :create, :update, :destroy ] do

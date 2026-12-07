@@ -12,6 +12,16 @@ module Finanzas
     class PlanNotConfirmed < StandardError; end
     class SinkingFundNotFound < StandardError; end
     class InsufficientSinkingFundBalance < StandardError; end
+    # ASC-6: errores de monedas y cuentas. `code` viaja en la respuesta 422/502.
+    class CurrencyError < InvalidTransaction
+      attr_reader :code
+      def initialize(msg = nil, code: "validation_error")
+        @code = code
+        super(msg)
+      end
+    end
+    class ExchangeRateUnavailable < StandardError; end
+    class FinancialAccountNotFound < StandardError; end
     class DuplicateTransaction < StandardError
       attr_reader :existing_id
       def initialize(msg = nil, existing_id: nil)

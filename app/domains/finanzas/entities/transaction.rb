@@ -9,6 +9,7 @@ module Finanzas
                     :debt_id, :recurring_obligation_id, :income_source_id,
                     :sinking_fund_id, :savings_goal_id,
                     :covers_period_month, :covers_period_year,
+                    :financial_account_id, :currency, :original_amount, :exchange_rate,
                     :created_at, :updated_at
       attr_accessor :structural_match
 
@@ -42,6 +43,11 @@ module Finanzas
           @covers_period_year          = attrs[:covers_period_year]
           @created_at                  = attrs[:created_at]
         @updated_at                  = attrs[:updated_at]
+        # ASC-6: moneda de la transacción; amount siempre en COP.
+        @financial_account_id        = attrs[:financial_account_id]
+        @currency                    = attrs[:currency] || "COP"
+        @original_amount             = attrs[:original_amount]
+        @exchange_rate               = attrs[:exchange_rate]
       end
 
       def expense?

@@ -108,6 +108,8 @@ module Finanzas
           expected_day_from:  record.expected_day_from,
           expected_day_to:    record.expected_day_to,
           expected_amount:    record.expected_amount,
+          currency:           record.currency,
+          expected_amount_native: record.expected_amount_native&.to_f,
           classification:     record.classification,
           cadence:            record.cadence,
           reliability_score:  record.reliability_score,

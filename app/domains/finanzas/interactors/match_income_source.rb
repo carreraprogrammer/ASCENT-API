@@ -8,13 +8,23 @@ module Finanzas
       DATE_TOLERANCE_DAYS = 4
       AMOUNT_TOLERANCE_PCT = 0.15
 
-      def call(account_id:, date:, concept:, amount:)
+      # ASC-6: con currency distinta de COP se compara contra las fuentes en esa moneda por nombre
+      # (o la única fuente activa en esa moneda), sin exigir el monto: GEM paga semanal y variable.
+      # Las fuentes en COP se siguen comparando por el equivalente en COP (`amount`), así la fuente
+      # provisional de GEM en COP también se vincula mientras no se pase a USD.
+      def call(account_id:, date:, concept:, amount:, currency: "COP", original_amount: nil)
         day = parse_day(date)
         return nil unless day
+
+        if currency.to_s.upcase != "COP"
+          foreign = foreign_match(account_id, currency.to_s.upcase, concept.to_s)
+          return foreign if foreign
+        end
 
         candidates = ::IncomeSource
           .active
           .where(account_id: account_id)
+          .where(currency: "COP")
           .includes(:schedules)
           .filter_map { |source| score_source(source, day, concept.to_s, amount.to_i) }
           .sort_by { |candidate| -candidate[:score] }
@@ -29,6 +39,15 @@ module Finanzas
       end
 
       private
+
+      def foreign_match(account_id, currency, concept)
+        sources = ::IncomeSource.active.where(account_id: account_id, currency: currency).to_a
+        named = sources.select { |source| name_match?(source.name, concept) }
+        return named.first.id if named.size == 1
+        return sources.first.id if named.empty? && sources.size == 1
+
+        nil
+      end
 
       def score_source(source, day, concept, amount)
         windows_for(source).filter_map do |window|

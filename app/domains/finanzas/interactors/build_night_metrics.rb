@@ -285,7 +285,8 @@ module Finanzas
       # transacciones + ajustes de conciliación. Antes sumaba solo este mes y el anterior,
       # y el reporte nocturno mostraba un "saldo en cuenta" distinto al de la app.
       def compute_balance(account_id, _date)
-        Finanzas::Repositories::TransactionRepository.new.confirmed_balance(account_id: account_id)
+        # ASC-6: consolidado en COP (cuentas en otra moneda a la TRM de hoy).
+        Finanzas::Interactors::AccountBalances.new.call(account_id: account_id)[:total_cop]
       end
 
       def emergency_fund_reserved(account_id)

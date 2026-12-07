@@ -10,6 +10,7 @@ class Transaction < ApplicationRecord
   belongs_to :income_source, optional: true
   belongs_to :sinking_fund, optional: true
   belongs_to :savings_goal, optional: true
+  belongs_to :financial_account, optional: true
 
   TYPES = %w[expense income].freeze
   SOURCES = %w[telegram gmail manual brain].freeze
@@ -28,4 +29,5 @@ class Transaction < ApplicationRecord
   validates :source_event_id, uniqueness: { scope: [ :account_id, :source ], allow_nil: true }, if: -> { source_event_id.present? }
   validates :payment_source, inclusion: { in: PAYMENT_SOURCES }, allow_nil: true
   validates :credit_card_status, inclusion: { in: CREDIT_CARD_STATUSES }, allow_nil: true
+  validates :currency, inclusion: { in: FinancialAccount::CURRENCIES }
 end

@@ -41,7 +41,12 @@ module Finanzas
               covers_period_month: transaction.covers_period_month,
               covers_period_year:  transaction.covers_period_year,
             created_at: transaction.created_at,
-            updated_at: transaction.updated_at
+            updated_at: transaction.updated_at,
+            # ASC-6: amount está en COP; en otra moneda el monto real va en original_amount.
+            financial_account_id: transaction.financial_account_id,
+            currency: transaction.currency,
+            original_amount: transaction.original_amount&.to_f,
+            exchange_rate: transaction.exchange_rate&.to_f
           },
           relationships: {
             category: {
