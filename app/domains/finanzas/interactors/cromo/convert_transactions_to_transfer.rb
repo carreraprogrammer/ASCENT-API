@@ -2,9 +2,11 @@ module Finanzas
   module Interactors
     module Cromo
       # ASC-7 (convertir_en_traslado de movimientos, sobre ASC-6): un traslado entre cuentas propias que quedó
-      # registrado como gasto (y a veces también como ingreso, p. ej. Davivienda → Nu) se reemplaza por un traslado
-      # con los montos reales. Los movimientos originales salen de las estadísticas: se quitan en la misma transacción
-      # de base de datos, y su copia completa (metadata incluida) queda en la auditoría para poder rehacerlos.
+      # registrado como gasto (y a veces también como ingreso, p. ej. Davivienda → Nu) pasa a ser un traslado con los
+      # montos reales. No se borra nada: los movimientos originales quedan con status "transfer" (fuera de ingresos,
+      # gastos, presupuestos y saldos; ver Transaction::COUNTED_STATUSES) y metadata converted_to_transfer_id y
+      # status_before_transfer. El saldo se mueve una sola vez, por el traslado. Todo en la misma transacción de base
+      # de datos, con el antes y el después de cada movimiento en la auditoría.
       #
       # Reglas: uno o dos movimientos; si son dos, un gasto y un ingreso. No se convierte un movimiento ligado a una
       # deuda, obligación, bolsillo o meta (primero se desvincula con reclasificar_transaccion). Idempotente por
@@ -17,9 +19,9 @@ module Finanzas
                        accounts: Finanzas::Repositories::FinancialAccountRepository.new,
                        transfers: Finanzas::Repositories::AccountTransferRepository.new,
                        create: Finanzas::Interactors::CreateAccountTransfer.new,
-                       destroy: Finanzas::Interactors::DestroyTransaction.new)
+                       transactions: Finanzas::Repositories::TransactionRepository.new)
           @audit_repo, @query_repo, @accounts, @transfers = audit_repo, query_repo, accounts, transfers
-          @create, @destroy = create, destroy
+          @create, @transactions = create, transactions
         end
 
         def call(account_id:, user_id:, attrs:)
@@ -55,10 +57,17 @@ module Finanzas
             fee_amount: attrs[:fee_amount].presence, date: @query_repo.date_of(base).iso8601,
             description: attrs[:description].presence || base["concept"]
           )
-          ids.each { |id| @destroy.call(id: id, account_id: account_id) }
+          originals.each do |t|
+            @transactions.update(t["id"], { status: ::Transaction::TRANSFER_STATUS,
+                                            metadata: (t["metadata"] || {}).merge("converted_to_transfer_id" => transfer[:id],
+                                                                                  "status_before_transfer" => t["status"]) },
+                                 account_id: account_id)
+          end
 
           { record_type: "AccountTransfer", record_id: transfer[:id], before: { "transactions" => originals },
-            after: @audit_repo.snapshot("AccountTransfer", transfer[:id], account_id: account_id), created: true }
+            after: { "transfer" => @audit_repo.snapshot("AccountTransfer", transfer[:id], account_id: account_id),
+                     "transactions" => ids.map { |id| @audit_repo.snapshot("Transaction", id, account_id: account_id, full: true) } },
+            created: true }
         rescue Finanzas::Errors::FinancialAccountNotFound
           raise Finanzas::CromoErrors::NotFound, "cuenta no encontrada"
         end
@@ -66,6 +75,9 @@ module Finanzas
         private
 
         def validate!(originals)
+          if originals.any? { |t| t["status"] == ::Transaction::TRANSFER_STATUS }
+            raise Finanzas::CromoErrors::Invalid, "ese movimiento ya es parte de un traslado"
+          end
           if originals.size == 2 && originals.map { |t| t["transaction_type"] }.sort != %w[expense income]
             raise Finanzas::CromoErrors::Invalid, "con dos movimientos, uno debe ser el gasto y otro el ingreso"
           end

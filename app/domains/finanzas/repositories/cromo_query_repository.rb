@@ -28,7 +28,8 @@ module Finanzas
 
       # Gasto del mes (confirmado y pendiente) por categoría y subcategoría.
       def expenses_for_month(account_id:, month:, year:)
-        ::Transaction.where(account_id: account_id, month: month, year: year, transaction_type: "expense")
+        ::Transaction.where(account_id: account_id, month: month, year: year, transaction_type: "expense",
+                            status: ::Transaction::COUNTED_STATUSES)
                      .group(:category_id, :subcategory_id)
                      .sum(:amount)
       end

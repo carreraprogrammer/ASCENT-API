@@ -107,19 +107,82 @@ RSpec.describe "Cromo: cuentas (ASC-7 + ASC-6)" do
            params: { cromo: { transaction_ids: ids, to_account_id: nu.id } }, headers: headers(key: key), as: :json
     end
 
-    it "replaces the expense and income with one transfer, keeping full copies in the audit" do
+    it "turns the expense and income into one transfer without deleting any row, audited" do
       convert
       expect(response).to have_http_status(:created)
       transfer = AccountTransfer.last
       expect(transfer).to have_attributes(from_financial_account_id: principal.id, to_financial_account_id: nu.id,
                                           date: Date.new(2026, 7, 17))
       expect(transfer.from_amount.to_i).to eq(1_100_000)
-      expect(Transaction.where(id: [ out.id, back.id ])).to be_empty
+
+      expect(Transaction.where(id: [ out.id, back.id ]).count).to eq(2)          # nada se borra
+      [ out, back ].each do |t|
+        t.reload
+        expect(t.status).to eq("transfer")
+        expect(t.metadata).to include("converted_to_transfer_id" => transfer.id, "status_before_transfer" => "confirmed")
+        expect(t).to have_attributes(amount: 1_100_000, concept: be_present)
+      end
       event = AuditEvent.last
       expect(event).to have_attributes(tool: "convertir_en_traslado", record_type: "AccountTransfer",
                                        record_id: transfer.id.to_s)
-      expect(event.before["transactions"].map { |t| t["id"] }).to contain_exactly(out.id, back.id)
-      expect(event.before["transactions"].first).to include("concept", "amount", "metadata")
+      expect(event.before["transactions"].map { |t| t["status"] }).to eq(%w[confirmed confirmed])
+      expect(event.after["transactions"].map { |t| t["status"] }).to eq(%w[transfer transfer])
+      expect(event.after["transfer"]["id"]).to eq(transfer.id)
+    end
+
+    it "takes the converted amounts out of the month's income and expense, and balances stay right" do
+      create(:transaction, user: user, account: account, date: "2026-07-05", year: 2026, month: 7, concept: "Mercado",
+                           amount: 200_000, transaction_type: "expense")
+      create(:transaction, user: user, account: account, date: "2026-07-01", year: 2026, month: 7, concept: "Nómina",
+                           amount: 5_000_000, transaction_type: "income")
+      balance = lambda do
+        get "/api/v1/transactions/balance", params: { month: 7, year: 2026 }, headers: auth_headers_for(user)
+        json["data"]
+      end
+      accounts = lambda do
+        get "/api/v1/financial_accounts", headers: auth_headers_for(user)
+        json["data"].to_h { |r| [ r["attributes"]["name"], r["attributes"]["balance"].to_d ] }
+      end
+      before_balance = balance.call
+      expect(before_balance).to include("income_confirmed" => 6_100_000, "expense_confirmed" => 1_300_000)
+      principal_before = accounts.call["Principal"]
+
+      convert
+
+      after_balance = balance.call
+      expect(after_balance).to include("income_confirmed" => 5_000_000, "expense_confirmed" => 200_000)
+      expect(after_balance["account_confirmed_balance"]).to eq(before_balance["account_confirmed_balance"])
+      after_accounts = accounts.call
+      expect(after_accounts["Nu"]).to eq(1_100_000)                              # el traslado, una sola vez
+      expect(after_accounts["Principal"]).to eq(principal_before - 1_100_000)
+
+      get "/api/v1/cromo/period_summary", params: { cromo: { from: "2026-07-01", to: "2026-07-31" } }, headers: headers
+      expect(json["data"]["expense"]).to include("total" => 200_000, "count" => 1)
+      expect(json["data"]["income"]).to include("total" => 5_000_000, "count" => 1)
+    end
+
+    it "keeps the month's plan view working with converted movements" do
+      category = create(:category, :discretionary, account_id: account.id)
+      out.update!(category: category)
+      Budget.create!(user: user, account_id: account.id, category: category, month: 7, year: 2026, amount_limit: 500_000)
+      create(:monthly_financial_plan, user: user, month: 7, year: 2026)
+      convert
+      get "/api/v1/monthly_plans/current", params: { month: 7, year: 2026 }, headers: auth_headers_for(user)
+      expect(response).to have_http_status(:ok)
+    end
+
+    it "does not let confirmar_transaccion bring a converted movement back into the totals" do
+      convert
+      post "/api/v1/cromo/transactions/#{out.id}/confirm", headers: headers(key: "c-x"), as: :json
+      expect(response).to have_http_status(:unprocessable_entity)
+      expect(out.reload.status).to eq("transfer")
+    end
+
+    it "refuses to convert a movement that is already part of a transfer" do
+      convert
+      convert([ out.id ])
+      expect(response).to have_http_status(:unprocessable_entity)
+      expect(AccountTransfer.where(account_id: account.id).count).to eq(1)
     end
 
     it "is naturally idempotent: converting the same movements again changes nothing" do
@@ -135,7 +198,7 @@ RSpec.describe "Cromo: cuentas (ASC-7 + ASC-6)" do
       out.update!(debt_id: debt.id)
       convert
       expect(response).to have_http_status(:unprocessable_entity)
-      expect(Transaction.where(id: [ out.id, back.id ]).count).to eq(2)
+      expect(Transaction.where(id: [ out.id, back.id ]).pluck(:status)).to eq(%w[confirmed confirmed])
       expect(AuditEvent.count).to eq(0)
     end
 

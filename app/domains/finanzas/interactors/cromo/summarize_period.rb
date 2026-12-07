@@ -10,7 +10,9 @@ module Finanzas
 
         def call(account_id:, from:, to:)
           from, to = ListTransactionsInRange::DateRange.parse!(from, to)
-          rows = @repo.transactions_in_range(account_id: account_id, from: from, to: to)
+          # Los movimientos convertidos en traslado (status transfer) no son ingreso ni gasto.
+          rows = @repo.transactions_in_range(account_id: account_id, from: from, to: to,
+                                             filters: { status: ::Transaction::COUNTED_STATUSES })
           incomes, expenses = rows.partition { |r| r[:transaction_type] == "income" }
 
           {

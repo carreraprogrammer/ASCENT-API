@@ -302,6 +302,7 @@ module Api
         # so transactions paid in a prior month that cover this period are counted correctly.
         spend_rows = ::Transaction
           .where(account_id: current_account.id, transaction_type: "expense")
+          .where(status: ::Transaction::COUNTED_STATUSES) # ASC-7: un movimiento convertido en traslado no es gasto
           .where.not(category_id: nil)
           # Aportes a meta y a bolsillo se contabilizan en "objetivos"/bolsillos, no en su gaveta
           # (RFC-0001). Mismo criterio que BurnRateCalculator para que dashboard y presupuesto coincidan.

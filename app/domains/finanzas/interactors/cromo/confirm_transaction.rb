@@ -12,6 +12,9 @@ module Finanzas
         def call(account_id:, id:)
           before = @audit_repo.snapshot("Transaction", id, account_id: account_id)
           raise Finanzas::CromoErrors::NotFound, "movimiento no encontrado" unless before
+          if before["status"] == ::Transaction::TRANSFER_STATUS
+            raise Finanzas::CromoErrors::Invalid, "ese movimiento es parte de un traslado; no se confirma como ingreso o gasto"
+          end
 
           @update.call(id: id, account_id: account_id, status: "confirmed") unless before["status"] == "confirmed"
           { record_type: "Transaction", record_id: id, before: before,
