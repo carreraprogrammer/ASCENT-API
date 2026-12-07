@@ -10,6 +10,7 @@ module Demo
         debts savings_goals income_sources monthly_financial_plans financial_contexts pending_actions
         agent_insights agent_ui_events chat_messages night_analyses user_milestones xp_events feature_flags
         budget_categories email_connections categories
+        audit_events
       ].freeze
       KEPT_TABLES = %w[accounts account_progress delegations].freeze
       # Lectura para el cromo. agent:write solo porque algunos GET lo exigen: toda escritura sobre la cuenta

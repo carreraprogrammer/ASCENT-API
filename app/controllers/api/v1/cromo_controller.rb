@@ -1,0 +1,166 @@
+module Api
+  module V1
+    # ASC-7: los endpoints de las herramientas del cromo (el MCP del servicio de agentes).
+    #
+    # Solo el service account del agente, con X-Account-Id y los scopes de su delegación. Todo lo que entra va dentro
+    # de `cromo` (en el query o en el cuerpo), que está filtrado de los logs: nada financiero llega a un log.
+    # Escrituras: auditadas e idempotentes (Finanzas::Interactors::Cromo::RunAuditedWrite). Quién: X-Cromo-Actor
+    # (sub del token del cerebro) y X-Cromo-Client (client_id); llave: Idempotency-Key. No hay borrados.
+    # La cuenta demo es de solo lectura (ApplicationController#enforce_demo_read_only! responde 403 antes de llegar aquí).
+    class CromoController < Api::V1::BaseController
+      skip_after_action :verify_authorized
+      skip_after_action :verify_policy_scoped
+      before_action :require_service_account!
+
+      INPUT_KEYS = %i[
+        from to page per_page q transaction_type status category_id category_code subcategory_id subcategory_code
+        payment_source month year id date concept amount income_source_id debt_id recurring_obligation_id
+        name debt_type original_amount current_balance monthly_payment interest_rate payoff_date notes
+        due_day active source_type source_id end_date amount_limit
+      ].freeze
+
+      rescue_from Finanzas::CromoErrors::Invalid do |e|
+        render json: { errors: [ { status: "422", code: "validation_error", detail: e.message } ] }, status: :unprocessable_entity
+      end
+      rescue_from Finanzas::CromoErrors::NotFound do |e|
+        render json: { errors: [ { status: "404", code: "not_found", detail: e.message } ] }, status: :not_found
+      end
+      rescue_from Finanzas::CromoErrors::IdempotencyConflict do |e|
+        render json: { errors: [ { status: "409", code: "idempotency_conflict", detail: e.message } ] }, status: :conflict
+      end
+
+      # GET /api/v1/cromo/transactions — listar_transacciones
+      def transactions
+        return unless require_scope!("transactions:read")
+
+        result = Finanzas::Interactors::Cromo::ListTransactionsInRange.new.call(
+          account_id: current_account.id, from: input[:from], to: input[:to],
+          filters: input.slice(:transaction_type, :status, :category_id, :category_code, :subcategory_id,
+                               :subcategory_code, :payment_source, :q).to_h.symbolize_keys.compact_blank,
+          page: input[:page], per_page: input[:per_page]
+        )
+        render json: result
+      end
+
+      # GET /api/v1/cromo/period_summary — resumen_periodo
+      def period_summary
+        return unless require_scope!("transactions:read")
+
+        render json: { data: Finanzas::Interactors::Cromo::SummarizePeriod.new.call(
+          account_id: current_account.id, from: input[:from], to: input[:to]
+        ) }
+      end
+
+      # GET /api/v1/cromo/budget — presupuesto
+      def budget
+        return unless require_scope!("budgets:read")
+
+        today = Time.current.in_time_zone("America/Bogota").to_date
+        render json: { data: Finanzas::Interactors::Cromo::CompareBudgetWithSpending.new.call(
+          account_id: current_account.id, month: input[:month].presence || today.month, year: input[:year].presence || today.year
+        ) }
+      end
+
+      # POST /api/v1/cromo/transactions/:id/confirm — confirmar_transaccion
+      def confirm_transaction
+        return unless require_scope!("transactions:update")
+
+        audited("confirmar_transaccion", request_input: { id: params[:id] }) do
+          Finanzas::Interactors::Cromo::ConfirmTransaction.new.call(account_id: current_account.id, id: params[:id])
+        end
+      end
+
+      # POST /api/v1/cromo/transactions/:id/reclassify — reclasificar_transaccion
+      def reclassify_transaction
+        return unless require_scope!("transactions:update")
+
+        changes = input.slice(*Finanzas::Interactors::Cromo::ReclassifyTransaction::FIELDS, :category_code, :subcategory_code)
+        audited("reclasificar_transaccion", request_input: changes.merge(id: params[:id])) do
+          Finanzas::Interactors::Cromo::ReclassifyTransaction.new.call(account_id: current_account.id, id: params[:id],
+                                                                        changes: changes)
+        end
+      end
+
+      # POST /api/v1/cromo/expenses — registrar_gasto
+      def create_expense
+        register("expense", "registrar_gasto")
+      end
+
+      # POST /api/v1/cromo/incomes — registrar_ingreso
+      def create_income
+        register("income", "registrar_ingreso")
+      end
+
+      # POST /api/v1/cromo/debts — crear_o_editar_deuda
+      def upsert_debt
+        return unless require_scope!("debts:update")
+
+        audited("crear_o_editar_deuda") do
+          Finanzas::Interactors::Cromo::UpsertDebt.new.call(account_id: current_account.id, user_id: current_owner_user_id,
+                                                            attrs: input)
+        end
+      end
+
+      # POST /api/v1/cromo/recurring_obligations — crear_o_editar_obligacion
+      def upsert_obligation
+        return unless require_scope!("recurring_obligations:update")
+
+        audited("crear_o_editar_obligacion") do
+          Finanzas::Interactors::Cromo::UpsertObligation.new.call(account_id: current_account.id,
+                                                                  user_id: current_owner_user_id, attrs: input)
+        end
+      end
+
+      # POST /api/v1/cromo/budgets — fijar_presupuesto
+      def set_budget
+        return unless require_scope!("budgets:create")
+
+        audited("fijar_presupuesto") do
+          Finanzas::Interactors::Cromo::SetBudget.new.call(account_id: current_account.id, user_id: current_owner_user_id,
+                                                           attrs: input)
+        end
+      end
+
+      private
+
+      def register(transaction_type, tool)
+        return unless require_scope!("transactions:create")
+
+        audited(tool) do
+          Finanzas::Interactors::Cromo::RegisterTransaction.new.call(
+            account_id: current_account.id, user_id: current_owner_user_id, transaction_type: transaction_type,
+            attrs: input, idempotency_key: idempotency_key
+          )
+        end
+      end
+
+      def audited(tool, request_input: input, &operation)
+        result = Finanzas::Interactors::Cromo::RunAuditedWrite.new.call(
+          account_id: current_account.id, tool: tool, actor: request.headers["X-Cromo-Actor"],
+          client_id: request.headers["X-Cromo-Client"], service_account_id: current_service_account.id,
+          idempotency_key: idempotency_key, request: request_input.to_h, &operation
+        )
+        render json: { data: result }, status: result[:created] ? :created : :ok
+      end
+
+      def idempotency_key
+        request.headers["Idempotency-Key"].presence
+      end
+
+      # Los argumentos de la herramienta. Escalares y nulos (un null explícito desvincula en reclasificar).
+      def input
+        @input ||= begin
+          raw = params[:cromo]
+          raw.respond_to?(:permit) ? raw.permit(*INPUT_KEYS).to_h.symbolize_keys : {}
+        end
+      end
+
+      def require_service_account!
+        return if service_account_request?
+
+        render json: { errors: [ { status: "403", code: "forbidden", detail: "Solo para el agente del cromo" } ] },
+               status: :forbidden
+      end
+    end
+  end
+end

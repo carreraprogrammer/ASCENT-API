@@ -6,3 +6,6 @@
 Rails.application.config.filter_parameters += [
   :passw, :email, :secret, :token, :_key, :crypt, :salt, :certificate, :otp, :ssn, :cvv, :cvc
 ]
+
+# ASC-7: los argumentos de las herramientas del cromo (montos, conceptos, búsquedas) van todos dentro de `cromo`.
+Rails.application.config.filter_parameters += [ :cromo ]
