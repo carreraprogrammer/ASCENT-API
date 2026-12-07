@@ -17,6 +17,8 @@ module Api
         payment_source month year id date concept amount income_source_id debt_id recurring_obligation_id
         name debt_type original_amount current_balance monthly_payment interest_rate payoff_date notes
         due_day active source_type source_id end_date amount_limit
+        currency kind institution description from_account_id from_currency to_account_id to_currency from_amount
+        to_amount fee_amount
       ].freeze
 
       rescue_from Finanzas::CromoErrors::Invalid do |e|
@@ -24,6 +26,14 @@ module Api
       end
       rescue_from Finanzas::CromoErrors::NotFound do |e|
         render json: { errors: [ { status: "404", code: "not_found", detail: e.message } ] }, status: :not_found
+      end
+      # ASC-6: errores de cuentas y monedas (no_account_for_currency, same_account, ...), con su código.
+      rescue_from Finanzas::Errors::CurrencyError do |e|
+        render json: { errors: [ { status: "422", code: e.code, detail: e.message } ] }, status: :unprocessable_entity
+      end
+      rescue_from Finanzas::Errors::ExchangeRateUnavailable do
+        render json: { errors: [ { status: "502", code: "exchange_rate_unavailable", detail: "No hay TRM disponible" } ] },
+               status: :bad_gateway
       end
       rescue_from Finanzas::CromoErrors::IdempotencyConflict do |e|
         render json: { errors: [ { status: "409", code: "idempotency_conflict", detail: e.message } ] }, status: :conflict
@@ -121,6 +131,50 @@ module Api
         end
       end
 
+      # POST /api/v1/cromo/financial_accounts — crear_cuenta (ASC-6)
+      def create_financial_account
+        return unless require_scope!("transactions:create")
+
+        audited("crear_cuenta") do
+          Finanzas::Interactors::Cromo::CreateFinancialAccount.new.call(account_id: current_account.id, attrs: input)
+        end
+      end
+
+      # POST /api/v1/cromo/financial_accounts/:id/initial_balance — registrar_saldo_inicial (ASC-6)
+      def initial_balance
+        return unless require_scope!("transactions:create")
+
+        audited("registrar_saldo_inicial", request_input: input.merge(id: params[:id])) do
+          Finanzas::Interactors::Cromo::RecordInitialBalance.new.call(
+            account_id: current_account.id, financial_account_id: params[:id], attrs: input,
+            idempotency_key: idempotency_key
+          )
+        end
+      end
+
+      # POST /api/v1/cromo/account_transfers — convertir_en_traslado, traslado nuevo (ASC-6)
+      def create_transfer
+        return unless require_scope!("transactions:create")
+
+        audited("convertir_en_traslado") do
+          Finanzas::Interactors::Cromo::CreateTransfer.new.call(account_id: current_account.id,
+                                                                user_id: current_owner_user_id, attrs: input,
+                                                                idempotency_key: idempotency_key)
+        end
+      end
+
+      # POST /api/v1/cromo/transactions/convert_to_transfer — convertir_en_traslado de movimientos (ASC-6)
+      def convert_to_transfer
+        return unless require_scope!("transactions:create")
+        return unless require_scope!("transactions:update")
+
+        audited("convertir_en_traslado") do
+          Finanzas::Interactors::Cromo::ConvertTransactionsToTransfer.new.call(account_id: current_account.id,
+                                                                               user_id: current_owner_user_id,
+                                                                               attrs: input)
+        end
+      end
+
       private
 
       def register(transaction_type, tool)
@@ -151,7 +205,7 @@ module Api
       def input
         @input ||= begin
           raw = params[:cromo]
-          raw.respond_to?(:permit) ? raw.permit(*INPUT_KEYS).to_h.symbolize_keys : {}
+          raw.respond_to?(:permit) ? raw.permit(*INPUT_KEYS, transaction_ids: []).to_h.symbolize_keys : {}
         end
       end
 

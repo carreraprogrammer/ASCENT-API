@@ -8,7 +8,11 @@ module Finanzas
         "Transaction" => ::Transaction,
         "Debt" => ::Debt,
         "RecurringObligation" => ::RecurringObligation,
-        "Budget" => ::Budget
+        "Budget" => ::Budget,
+        # ASC-6: cuentas de dinero, saldos iniciales y traslados.
+        "FinancialAccount" => ::FinancialAccount,
+        "BalanceAdjustment" => ::BalanceAdjustment,
+        "AccountTransfer" => ::AccountTransfer
       }.freeze
 
       def transaction(&block)
@@ -25,12 +29,15 @@ module Finanzas
         ::AuditEvent.create!(attrs)
       end
 
-      # La foto de un registro de la cuenta, o nil si no existe en ella.
-      def snapshot(record_type, id, account_id:)
+      # La foto de un registro de la cuenta, o nil si no existe en ella. full: true la guarda completa (metadata
+      # incluida): es la copia que permite rehacer un registro que una conversión reemplaza.
+      def snapshot(record_type, id, account_id:, full: false)
         return nil if id.blank?
 
         record = MODELS.fetch(record_type).find_by(id: id, account_id: account_id)
-        record && record.attributes.except(*SNAPSHOT_EXCLUDED).as_json
+        return nil unless record
+
+        full ? record.attributes.as_json : record.attributes.except(*SNAPSHOT_EXCLUDED).as_json
       end
     end
   end

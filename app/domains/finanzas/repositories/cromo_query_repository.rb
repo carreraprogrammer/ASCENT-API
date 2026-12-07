@@ -7,12 +7,14 @@ module Finanzas
       DATE_DDMMYYYY = %r{\A(\d{2})/(\d{2})/(\d{4})\z}
       DATE_DDMM     = %r{\A(\d{2})/(\d{2})\z}
       TIME          = /\A\d{1,2}:\d{2}(:\d{2})?\z/
+      INCLUDES = (%i[category subcategory debt recurring_obligation income_source] +
+                  (::Transaction.reflect_on_association(:financial_account) ? %i[financial_account] : [])).freeze
 
       # Movimientos de la cuenta entre from y to (Date, inclusive), del más reciente al más antiguo.
       # Filtra primero por los meses del rango en SQL y luego por el día, porque la fecha es un string
       # (ISO, DD/MM/YYYY o DD/MM según la época del registro).
       def transactions_in_range(account_id:, from:, to:, filters: {})
-        scope = ::Transaction.includes(:category, :subcategory, :debt, :recurring_obligation, :income_source)
+        scope = ::Transaction.includes(*INCLUDES)
                              .where(account_id: account_id)
                              .where("(year * 100 + month) BETWEEN ? AND ?", from.year * 100 + from.month,
                                     to.year * 100 + to.month)
@@ -60,6 +62,16 @@ module Finanzas
                              .where("LOWER(name) = ?", name.to_s.strip.downcase).order(:id).pick(:id)
       end
 
+      def financial_account_id_by_name(name, account_id:)
+        ::FinancialAccount.where(account_id: account_id).where("LOWER(name) = ?", name.to_s.strip.downcase).pick(:id)
+      end
+
+      # La fecha real de un movimiento a partir de su foto (date, year, month).
+      def date_of(snapshot)
+        record = ::Transaction.new(date: snapshot["date"], year: snapshot["year"], month: snapshot["month"])
+        parse_date(record)
+      end
+
       def budget_id(account_id:, month:, year:, category_id:, subcategory_id:)
         ::Budget.where(account_id: account_id, month: month, year: year, category_id: category_id,
                        subcategory_id: subcategory_id.presence).pick(:id)
@@ -101,6 +113,19 @@ module Finanzas
           income_source: record.income_source && { id: record.income_source.id, name: record.income_source.name },
           source: record.source,
           created_at: record.created_at
+        }.merge(money_fields(record))
+      end
+
+      # ASC-6: moneda, monto nativo y cuenta de dinero del movimiento, si el modelo ya los tiene. Sin cuenta, el
+      # movimiento es de la cuenta por defecto (Principal, COP).
+      def money_fields(record)
+        return { currency: "COP" } unless record.has_attribute?(:currency)
+
+        fa = record.respond_to?(:financial_account) ? record.financial_account : nil
+        {
+          currency: record.currency.presence || "COP",
+          original_amount: record.original_amount&.to_f,
+          financial_account: fa && { id: fa.id, name: fa.name, currency: fa.currency }
         }
       end
 

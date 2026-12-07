@@ -164,6 +164,11 @@ Rails.application.routes.draw do
         post "debts",                        action: :upsert_debt
         post "recurring_obligations",        action: :upsert_obligation
         post "budgets",                      action: :set_budget
+        # Sobre ASC-6 (cuentas y monedas)
+        post "financial_accounts",                     action: :create_financial_account
+        post "financial_accounts/:id/initial_balance", action: :initial_balance
+        post "account_transfers",                      action: :create_transfer
+        post "transactions/convert_to_transfer",       action: :convert_to_transfer
       end
 
       # Agent internals — solo service account, sin X-Account-Id
