@@ -116,6 +116,7 @@ module Finanzas
         rows = ::Transaction
           .joins("LEFT JOIN categories ON categories.id = transactions.category_id")
           .where(account_id: account_id, transaction_type: "expense")
+          .where(status: ::Transaction::COUNTED_STATUSES) # ASC-7: sin los movimientos convertidos en traslado
           .where("transactions.date >= ?", since)
           .select(
             "categories.code AS category_code",
