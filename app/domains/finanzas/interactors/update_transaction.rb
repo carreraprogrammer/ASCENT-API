@@ -18,7 +18,15 @@ module Finanzas
                                   :clarification_resolved_at, :payment_source,
                                   :debt_id, :recurring_obligation_id, :income_source_id,
                                   :sinking_fund_id, :savings_goal_id,
-                                  :covers_period_month, :covers_period_year)
+                                  :covers_period_month, :covers_period_year,
+                                  :financial_account_id)
+        # ASC-6: mover una transacción de cuenta solo entre cuentas de su misma moneda.
+        if permitted[:financial_account_id].present?
+          target = ::FinancialAccount.find_by(id: permitted[:financial_account_id], account_id: account_id)
+          unless target && target.currency == transaction.currency
+            raise Finanzas::Errors::CurrencyError.new("La cuenta destino no existe o no es en #{transaction.currency}", code: "currency_mismatch")
+          end
+        end
 
         # El front envía la fecha en DD/MM/YYYY (display local). Si no la normalizamos
         # a ISO, el string queda en un formato que la UI no puede agrupar/ordenar y la

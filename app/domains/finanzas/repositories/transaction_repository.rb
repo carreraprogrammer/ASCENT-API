@@ -41,30 +41,25 @@ module Finanzas
         records.map { |r| map_to_entity(r) }
       end
 
-      # Saldo confirmado acumulado — FUENTE DE VERDAD, derivada de las transacciones.
-      # No depende de la columna mantenida accounts.confirmed_balance (que puede
-      # desincronizarse si un write se salta el repo o por la regla de meses
-      # solo-ingreso). Definición idéntica al seed de la migración: suma
-      # (income - expense) confirmados SOLO de los meses con al menos un gasto
-      # confirmado (excluye meses solo-ingreso = saldo inicial artificial).
+      # Saldo confirmado acumulado en COP de las cuentas en COP — FUENTE DE VERDAD, derivada de
+      # las transacciones. No depende de la columna mantenida accounts.confirmed_balance (que puede
+      # desincronizarse si un write se salta el repo o por la regla de meses solo-ingreso).
+      # La cuenta Principal conserva la definición histórica: suma (income - expense) confirmados
+      # SOLO de los meses con al menos un gasto confirmado (excluye meses solo-ingreso = saldo
+      # inicial artificial), más los ajustes de conciliación, que mueven el saldo sin contar como
+      # ingreso ni gasto. ASC-6: las cuentas en otra moneda no entran aquí; el consolidado que las
+      # convierte con la TRM de hoy es Finanzas::Interactors::AccountBalances.
       def confirmed_balance(account_id:)
-        rows = ::Transaction
-          .where(account_id: account_id, status: "confirmed")
-          .group(:year, :month, :transaction_type)
-          .sum(:amount)
+        repo = Finanzas::Repositories::FinancialAccountRepository.new
+        balances = repo.native_balances(account_id: account_id)
+        kinds = ::FinancialAccount.where(account_id: account_id).pluck(:id, :currency, :kind).to_h { |id, cur, kind| [ id, [ cur, kind ] ] }
 
-        months_with_expense = rows.each_with_object(Set.new) do |((year, month, type), _amount), set|
-          set << [ year, month ] if type == "expense"
+        balances.sum do |fa_id, native|
+          currency, kind = kinds.fetch(fa_id, [ FinancialAccount::MAIN_CURRENCY, "asset" ])
+          next 0 unless currency == FinancialAccount::MAIN_CURRENCY
+
+          kind == "liability" ? -native.to_i : native.to_i
         end
-
-        from_transactions = rows.sum do |(year, month, type), amount|
-          next 0 unless months_with_expense.include?([ year, month ])
-
-          type == "income" ? amount.to_i : -amount.to_i
-        end
-
-        # Los ajustes de conciliación mueven el saldo sin contar como ingreso ni gasto.
-        from_transactions + ::BalanceAdjustment.where(account_id: account_id).sum(:amount).to_i
       end
 
       def balance(account_id:, month:, year:)
@@ -260,7 +255,11 @@ module Finanzas
             covers_period_month: record.covers_period_month,
             covers_period_year:  record.covers_period_year,
             created_at: record.created_at,
-          updated_at: record.updated_at
+          updated_at: record.updated_at,
+          financial_account_id: record.financial_account_id,
+          currency: record.currency,
+          original_amount: record.original_amount,
+          exchange_rate: record.exchange_rate
         )
       end
 

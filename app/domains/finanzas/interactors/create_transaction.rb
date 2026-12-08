@@ -8,11 +8,15 @@ module Finanzas
       def initialize(
         repo: Finanzas::Repositories::TransactionRepository.new,
         structure_detector: Finanzas::Interactors::DetectTransactionStructure.new,
-        income_matcher: Finanzas::Interactors::MatchIncomeSource.new
+        income_matcher: Finanzas::Interactors::MatchIncomeSource.new,
+        accounts: Finanzas::Repositories::FinancialAccountRepository.new,
+        rates: Finanzas::Interactors::ResolveExchangeRate.new
       )
         @repo               = repo
         @structure_detector = structure_detector
         @income_matcher     = income_matcher
+        @accounts           = accounts
+        @rates              = rates
       end
 
       AUTOMATED_SOURCES = %w[telegram gmail].freeze
@@ -24,8 +28,9 @@ module Finanzas
                  debt_id: nil, recurring_obligation_id: nil,
                  income_source_id: nil, sinking_fund_id: nil, savings_goal_id: nil,
                  covers_period_month: nil, covers_period_year: nil,
-                 skip_debt_balance: false)
-        raise Finanzas::Errors::InvalidTransaction, "Amount must be positive" if amount.to_i <= 0
+                 skip_debt_balance: false,
+                 financial_account_id: nil, currency: nil, original_amount: nil, exchange_rate: nil)
+        raise Finanzas::Errors::InvalidTransaction, "Amount must be positive" if (original_amount.presence || amount).to_f <= 0
 
         metadata = (metadata || {}).to_h.stringify_keys
         source_event_id = metadata["source_event_id"].presence
@@ -62,6 +67,11 @@ module Finanzas
 
         year, month = parse_date(date)
         date = normalize_date(date, year, month)
+        # ASC-6: moneda y cuenta. `amount` queda en COP (equivalente con la TRM de la fecha).
+        fx = resolve_currency(account_id: account_id, financial_account_id: financial_account_id, currency: currency,
+                              amount: amount, original_amount: original_amount, exchange_rate: exchange_rate, date: date)
+        amount = fx[:amount]
+        metadata["fx"] = fx[:meta] if fx[:meta]
         structural_match = detect_structure(account_id, concept, amount.to_i, subcategory_id, date) if transaction_type == "expense"
         resolved_recurring_obligation_id = resolve_recurring_obligation_id(
           account_id: account_id,
@@ -75,8 +85,17 @@ module Finanzas
           income_source_id: income_source_id,
           date: date,
           concept: concept,
-          amount: amount.to_i
+          amount: amount.to_i,
+          currency: fx[:currency],
+          original_amount: fx[:original_amount]
         )
+        # ASC-6: un ingreso en otra moneda que se vincula a una fuente declarada en esa moneda
+        # (GEM en USD) entra confirmado, como la quincena.
+        if status == "pending" && transaction_type == "income" && fx[:currency] != FinancialAccount::MAIN_CURRENCY &&
+           foreign_source_match?(account_id, resolved_income_source_id, fx[:currency])
+          status = "confirmed"
+          metadata["auto_confirmed_reason"] = "income_source_match"
+        end
         resolved_sinking_fund_id = resolve_sinking_fund_id(
           account_id: account_id,
           transaction_type: transaction_type,
@@ -128,7 +147,11 @@ module Finanzas
             sinking_fund_id: resolved_sinking_fund_id,
             savings_goal_id: resolved_savings_goal_id,
             covers_period_month: covers_period_month,
-            covers_period_year: covers_period_year
+            covers_period_year: covers_period_year,
+            financial_account_id: fx[:financial_account_id],
+            currency: fx[:currency],
+            original_amount: fx[:original_amount],
+            exchange_rate: fx[:exchange_rate]
           )
 
         if transaction_type == "expense" && status == "confirmed"
@@ -218,7 +241,59 @@ module Finanzas
         Rails.logger.error("[CreateTransaction] apply_debt_payment failed debt=#{debt_id}: #{e.message}")
       end
 
-      def resolve_income_source_id(account_id:, transaction_type:, income_source_id:, date:, concept:, amount:)
+      # ASC-6: resuelve cuenta, moneda y equivalente en COP. Sin moneda ni cuenta → COP en la Principal.
+      # En otra moneda, sin cuenta explícita se usa la única cuenta activa en esa moneda.
+      def resolve_currency(account_id:, financial_account_id:, currency:, amount:, original_amount:, exchange_rate:, date:)
+        account = find_financial_account(account_id, financial_account_id)
+        currency = (currency.presence || account&.dig(:currency) || FinancialAccount::MAIN_CURRENCY).to_s.upcase
+        unless FinancialAccount::CURRENCIES.include?(currency)
+          raise Finanzas::Errors::CurrencyError.new("Moneda no soportada: #{currency}", code: "unsupported_currency")
+        end
+        if account && account[:currency] != currency
+          raise Finanzas::Errors::CurrencyError.new("La cuenta #{account[:name]} es en #{account[:currency]}, no en #{currency}", code: "currency_mismatch")
+        end
+
+        if currency == FinancialAccount::MAIN_CURRENCY
+          return { financial_account_id: account&.dig(:id), currency: currency, amount: amount.to_i,
+                   original_amount: nil, exchange_rate: nil, meta: nil }
+        end
+
+        account ||= @accounts.find_unique_by_currency(account_id: account_id, currency: currency)
+        native = BigDecimal((original_amount.presence || amount).to_s).round(2)
+        rate_info = if exchange_rate.present?
+          { "rate" => BigDecimal(exchange_rate.to_s).to_f, "rate_date" => date, "source_date" => date, "fallback" => false, "source" => "provided" }
+        elsif original_amount.present? && amount.present?
+          { "rate" => (BigDecimal(amount.to_s) / native).round(4).to_f, "rate_date" => date, "source_date" => date, "fallback" => false, "source" => "provided_amounts" }
+        else
+          @rates.call(currency: currency, date: Date.iso8601(date)).stringify_keys
+        end
+        rate = BigDecimal(rate_info["rate"].to_s)
+        amount_cop = original_amount.present? && amount.present? && exchange_rate.blank? ? amount.to_i : (native * rate).round.to_i
+
+        { financial_account_id: account[:id], currency: currency, amount: amount_cop,
+          original_amount: native, exchange_rate: rate, meta: rate_info }
+      rescue Finanzas::Errors::ExchangeRateUnavailable => e
+        raise Finanzas::Errors::CurrencyError.new(e.message, code: "exchange_rate_unavailable")
+      rescue ArgumentError, Date::Error
+        raise Finanzas::Errors::CurrencyError.new("Monto, tasa o fecha inválidos para la moneda #{currency}")
+      end
+
+      def find_financial_account(account_id, financial_account_id)
+        return nil if financial_account_id.blank?
+
+        @accounts.find(financial_account_id, account_id: account_id)
+      rescue Finanzas::Errors::FinancialAccountNotFound => e
+        raise Finanzas::Errors::CurrencyError.new(e.message, code: "account_not_found")
+      end
+
+      def foreign_source_match?(account_id, income_source_id, currency)
+        return false if income_source_id.blank?
+
+        ::IncomeSource.where(account_id: account_id, id: income_source_id, currency: currency).exists?
+      end
+
+      def resolve_income_source_id(account_id:, transaction_type:, income_source_id:, date:, concept:, amount:,
+                                   currency: FinancialAccount::MAIN_CURRENCY, original_amount: nil)
         return nil unless transaction_type == "income"
 
         if income_source_id.present?
@@ -228,12 +303,11 @@ module Finanzas
           return source.id
         end
 
-        @income_matcher.call(
-          account_id: account_id,
-          date: date,
-          concept: concept,
-          amount: amount
-        )
+        matcher_args = { account_id: account_id, date: date, concept: concept, amount: amount }
+        if currency != FinancialAccount::MAIN_CURRENCY
+          matcher_args.merge!(currency: currency, original_amount: original_amount)
+        end
+        @income_matcher.call(**matcher_args)
       rescue Finanzas::Errors::InvalidTransaction
         raise
       rescue => e
