@@ -137,6 +137,24 @@ RSpec.describe "Cash flow con dólares (ASC-10)" do
       expect(attrs["tarjeta_por_pagar"]["proximo_pago_habitual"]).to eq("2026-12-24")
     end
 
+    it "ASC-10 CA2: el 25 de diciembre (día después del corte) la 7248 sigue mostrando limite_sin_intereses 2027-01-10, no 2027-02-10" do
+      travel_to Time.zone.local(2026, 12, 25, 12, 0, 0)
+      stub_trm(rate: 3476, valid_from: Date.new(2026, 12, 25), valid_to: Date.new(2026, 12, 25))
+
+      cards = fetch_cash_flow["tarjeta_por_pagar"]["por_tarjeta"].to_h { |c| [ c["terminacion"], c ] }
+
+      expect(cards["7248"]["limite_sin_intereses"]).to eq("2027-01-10")
+    end
+
+    it "ASC-10 CA2: el 11 de enero (límite del extracto ya vencido) la 7248 pasa al límite del corte siguiente, 2027-02-10" do
+      travel_to Time.zone.local(2027, 1, 11, 12, 0, 0)
+      stub_trm(rate: 3476, valid_from: Date.new(2027, 1, 11), valid_to: Date.new(2027, 1, 11))
+
+      cards = fetch_cash_flow["tarjeta_por_pagar"]["por_tarjeta"].to_h { |c| [ c["terminacion"], c ] }
+
+      expect(cards["7248"]["limite_sin_intereses"]).to eq("2027-02-10")
+    end
+
     it "ASC-10 CA2: la proyección paga cada tarjeta en el día que suele pagar y ningún texto dice 'débito automático'" do
       rows = fetch_cash_flow["proyeccion"]
 
@@ -219,6 +237,36 @@ RSpec.describe "Cash flow con dólares (ASC-10)" do
       expect(data["hasta_fin_de_mes"]["proyeccion"].sum { |r| r["ingresos_extraordinarios"] }).to eq(0)
       expect(data.dig("hasta_fin_de_mes", "margen_libre", "ingresos_extraordinarios")).to eq(0)
       expect(data["pesos_disponibles"]).to eq(4_500_000)
+    end
+
+    it "ASC-10 CA5: GET /cash_flow y GET /expected_incomes no escriben en la base; el cumplimiento se calcula en memoria" do
+      create_prima
+      travel_to Time.zone.local(2026, 12, 20, 12, 0, 0)
+      create(:transaction, user: user, month: 12, year: 2026, date: "2026-12-20", transaction_type: "income", amount: 2_000_000,
+                           concept: "Prima sintética recibida")
+      snapshot = -> { ExpectedIncome.order(:id).pluck(:id, :status, :fulfilled_transaction_id, :updated_at) }
+      before_rows = snapshot.call
+
+      expect { get "/api/v1/cash_flow", headers: headers }.not_to change { snapshot.call }
+      expect(attrs["hasta_fin_de_mes"]["proyeccion"].sum { |r| r["ingresos_extraordinarios"] }).to eq(0)
+      expect(attrs.dig("hasta_fin_de_mes", "margen_libre", "ingresos_extraordinarios")).to eq(0)
+
+      expect { get "/api/v1/expected_incomes", headers: headers }.not_to change { snapshot.call }
+      expect(ExpectedIncome.order(:id).pluck(:id, :status, :fulfilled_transaction_id, :updated_at)).to eq(before_rows)
+      expect(before_rows.map { |r| r[1] }).to eq([ "expected" ])
+    end
+
+    it "ASC-10 CA5: GET /cash_flow y GET /expected_incomes no llaman a ReconcileExpectedIncomes ni a fulfill!" do
+      create_prima
+      travel_to Time.zone.local(2026, 12, 20, 12, 0, 0)
+      create(:transaction, user: user, month: 12, year: 2026, date: "2026-12-20", transaction_type: "income", amount: 2_000_000,
+                           concept: "Prima sintética recibida")
+      expect_any_instance_of(Finanzas::Repositories::ExpectedIncomeRepository).not_to receive(:fulfill!)
+
+      get "/api/v1/cash_flow", headers: headers
+      expect(response).to have_http_status(:ok)
+      get "/api/v1/expected_incomes", headers: headers
+      expect(response).to have_http_status(:ok)
     end
 
     it "ASC-10 CA5: exige autenticación y monto positivo" do
