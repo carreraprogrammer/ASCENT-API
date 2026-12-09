@@ -34,7 +34,7 @@ module Api
       private
 
       # ASC-8: pago de tarjeta (débito automático). El destino no se indica: se decide por monto y fecha.
-      # Aplicado: 201 (200 si ya existía). Ambiguo: 200 con attributes.status = "needs_review" y sin mover saldos.
+      # Aplicado o pendiente nuevo (needs_review, sin mover saldos): 201. Repetición: 200.
       def create_card_payment
         p = params.permit(:from_amount, :date, :description, :client_key).to_h.symbolize_keys
         result = Finanzas::Interactors::RegisterCardPayment.new.call(
@@ -43,7 +43,7 @@ module Api
         )
         render json: { data: { id: (result[:transfer_id] || result[:transaction_id]).to_s, type: "account_transfers",
                                attributes: result.except(:transfer_id, :created).merge(kind: "credit_card_payment") } },
-               status: result[:status] == "applied" && result[:created] ? :created : :ok
+               status: result[:created] ? :created : :ok
       end
     end
   end

@@ -11,7 +11,7 @@ module Api
       end
 
       def create
-        return unless require_scope!("transactions:create")
+        return unless require_scope!("transactions:update")
 
         p = params.permit(:card_last4, :amount, :date, :client_key, :source).to_h.symbolize_keys
         result = Finanzas::Interactors::ReverseCardPurchase.new.call(account_id: current_account.id, **p)
