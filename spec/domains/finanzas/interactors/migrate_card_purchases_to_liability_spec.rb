@@ -125,6 +125,18 @@ RSpec.describe Finanzas::Interactors::MigrateCardPurchasesToLiability do
     expect(AuditEvent.count).to eq(0)
   end
 
+  it "ASC-8 CA3: reconoce la terminación con el formato real del correo (****7248 en el concepto, sin producto)" do
+    real_format = card_purchase(date: "2026-12-04", amount: 70_000, product: nil,
+                                concept: "Compra Tarjeta Credito ****7248 - Comercio sintetico")
+
+    result = interactor.call(**run_args)
+
+    expect(result).to include(applied: true, reassigned: 3, total_reassigned: 420_000)
+    expect(real_format.reload.financial_account_id).to eq(card_7248.id)
+    expect(adj_principal.reload.amount).to eq(-250_000 - 420_000)
+    expect(adj_card.reload.amount).to eq(1_000_000 - 420_000)
+  end
+
   it "ASC-8 CA3: la segunda tarjeta (1322) parte de cero y no recibe compras ni ajuste" do
     interactor.call(**run_args)
 

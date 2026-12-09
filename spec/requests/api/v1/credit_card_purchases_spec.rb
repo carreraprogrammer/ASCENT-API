@@ -59,6 +59,19 @@ RSpec.describe "Credit card purchases as liability (ASC-8)" do
     expect(balance_of("LifeMiles gastos")).to eq(1_000_000.0)
   end
 
+  it "ASC-8 CA1: sin card_last4 en metadata reconoce la terminación del concepto con el formato real (****1322)" do
+    post "/api/v1/transactions",
+         params: { date: "2026-12-10", concept: "Compra Tarjeta Credito ****1322 - Suscripcion sintetica", amount: 30_000,
+                   transaction_type: "expense", payment_source: "credit_card", status: "confirmed", source: "gmail",
+                   metadata: { source_event_id: "gmail:p-ast" } },
+         headers: headers
+
+    expect(response).to have_http_status(:created)
+    expect(json.dig("data", "attributes", "financial_account_id")).to eq(FinancialAccount.find_by(name: "Suscripciones").id)
+    expect(balance_of("Principal")).to eq(2_500_000.0)
+    expect(balance_of("Suscripciones")).to eq(30_000.0)
+  end
+
   it "ASC-8 CA1: la compra con tarjeta sigue contando como gasto del mes aunque no sea salida de caja" do
     expect(expense_confirmed).to eq(500_000)
 

@@ -13,7 +13,7 @@ module Finanzas
     # @param apply [Boolean] false = solo calcula (no escribe nada)
     # @return [Hash] { applied:, already:, reassigned:, total_reassigned:, by_card: }
     class MigrateCardPurchasesToLiability
-      CARD_TEXT = /\btc\s*#?(\d{4})\b/i.freeze
+      CARD_TEXT = /(?:\btc\s*#?|\*{2,}\s*)(\d{4})\b/i.freeze
       AUDIT_TOOL = "migrate_card_purchases_to_liability".freeze
 
       def initialize(accounts: Finanzas::Repositories::FinancialAccountRepository.new,
