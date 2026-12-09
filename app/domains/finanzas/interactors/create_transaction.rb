@@ -188,7 +188,7 @@ module Finanzas
 
       private
 
-      CARD_TEXT = /\btc\s*#?(\d{4})\b/i.freeze
+      CARD_TEXT = /(?:\btc\s*#?|\*{2,}\s*)(\d{4})\b/i.freeze
 
       # ASC-8: terminación de la tarjeta de una compra (metadata.card_last4, o "TC 7248" en el producto/concepto).
       # Devuelve nil si la cuenta no usa tarjetas como pasivo (comportamiento anterior), o
