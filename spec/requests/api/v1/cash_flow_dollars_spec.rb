@@ -96,7 +96,7 @@ RSpec.describe "Cash flow con dólares (ASC-10)" do
         "texto_en" => "Convert 500 USD (~COP 1,738,000) on December 24 to cover the peso shortfall"
       )
       expect(titular["texto"]).not_to match(/te faltan/i)
-      expect(titular["texto_en"]).not_to match(/short/i)
+      expect(titular["texto_en"]).not_to match(/you('| a)re short/i)
     end
 
     context "cuando no alcanza ni con los dólares" do

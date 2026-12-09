@@ -27,6 +27,8 @@ RSpec.describe "Esquema de ASC-10" do
     expect(build(:income_source, user: user, cadence: "weekly", day_of_week: 7)).not_to be_valid
     expect(build(:income_source, user: user, cadence: "weekly", day_of_week: nil)).not_to be_valid
     expect(build(:income_source, user: user, cadence: "monthly", day_of_week: nil)).to be_valid
+    # La presencia se exige solo al crear y en COP: una fuente semanal en USD sin día es válida (no se proyecta)
+    expect(build(:income_source, user: user, cadence: "weekly", currency: "USD", day_of_week: nil)).to be_valid
   end
 
   it "ASC-10: expected_incomes guarda fecha, monto, moneda y estado (expected/fulfilled) con la transacción que lo cumplió" do
