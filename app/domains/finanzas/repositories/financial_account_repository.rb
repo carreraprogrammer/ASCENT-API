@@ -62,6 +62,7 @@ module Finanzas
         raise Finanzas::Errors::FinancialAccountNotFound, "Cuenta #{id} no encontrada" unless record
 
         attrs = attrs.dup
+        card_attrs = attrs.extract!(*CARD_FIELDS.keys)
         attrs[:currency] = attrs[:currency].to_s.upcase if attrs.key?(:currency)
         if attrs.key?(:archived)
           archived = ActiveModel::Type::Boolean.new.cast(attrs.delete(:archived))
@@ -74,10 +75,20 @@ module Finanzas
           raise Finanzas::Errors::CurrencyError.new("La cuenta Principal siempre está en COP", code: "currency_locked")
         end
 
+        attrs[:metadata] = card_metadata(record, card_attrs) if card_attrs.any?
         record.update!(attrs)
         to_h(record)
       rescue ActiveRecord::RecordInvalid => e
         raise Finanzas::Errors::CurrencyError.new(e.record.errors.full_messages.join(", "))
+      end
+
+      # ASC-10: reemplaza la configuración (metadata) de una cuenta. La usan las cargas de datos idempotentes.
+      def update_metadata(id, account_id:, metadata:)
+        record = ::FinancialAccount.find_by(id: id, account_id: account_id)
+        raise Finanzas::Errors::FinancialAccountNotFound, "Cuenta #{id} no encontrada" unless record
+
+        record.update!(metadata: metadata)
+        to_h(record)
       end
 
       # Saldos en la moneda de cada cuenta: { financial_account_id => BigDecimal }.
@@ -136,6 +147,55 @@ module Finanzas
       end
 
       private
+
+      # ASC-10: campos de la API que se guardan en la configuración (metadata) de la tarjeta.
+      CARD_FIELDS = {
+        terminacion: "card_last4", dia_corte: "card_cut_day", dia_limite_pago: "card_payment_due_day",
+        dia_habitual_pago: "card_usual_pay_day"
+      }.freeze
+      CARD_DATE_FIELDS = %i[dia_corte dia_limite_pago dia_habitual_pago].freeze
+
+      # Devuelve la metadata nueva de la tarjeta con los campos editados. Editar una fecha ya no es un supuesto.
+      # Un valor vacío borra el campo. Valida antes de escribir: nada se guarda si algo es inválido.
+      def card_metadata(record, card_attrs)
+        unless record.kind == "liability"
+          raise Finanzas::Errors::CurrencyError.new("La terminación y las fechas solo aplican a tarjetas (cuentas de pasivo)",
+                                                    code: "not_a_card")
+        end
+
+        metadata = (record.metadata || {}).dup
+        before = metadata.dup
+        card_attrs.each do |field, value|
+          key = CARD_FIELDS.fetch(field)
+          if value.to_s.strip.empty?
+            metadata.delete(key)
+          elsif field == :terminacion
+            metadata[key] = valid_last4(value)
+          else
+            metadata[key] = valid_day(field, value)
+          end
+        end
+        # Solo se apaga el marcador si algún valor de fecha cambió: reenviar las mismas fechas no las verifica.
+        date_keys = CARD_DATE_FIELDS.map { |f| CARD_FIELDS.fetch(f) }
+        metadata["card_dates_assumed"] = false if date_keys.any? { |k| before[k].to_s != metadata[k].to_s }
+        metadata
+      end
+
+      def valid_last4(value)
+        last4 = value.to_s.strip
+        return last4 if last4.match?(/\A\d{4}\z/)
+
+        raise Finanzas::Errors::CurrencyError.new("terminacion debe tener 4 dígitos", code: "invalid_card_last4")
+      end
+
+      def valid_day(field, value)
+        day = Integer(value.to_s.strip, 10)
+        return day if (1..31).cover?(day)
+
+        raise ArgumentError
+      rescue ArgumentError
+        raise Finanzas::Errors::CurrencyError.new("#{field} debe ser un día entre 1 y 31", code: "invalid_card_day")
+      end
 
       def legacy_default_balance(account_id, default_id, records = [])
         rows = ::Transaction

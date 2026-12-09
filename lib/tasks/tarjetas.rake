@@ -16,6 +16,34 @@ namespace :ascent do
     puts result.slice(:applied, :already, :reassigned, :total_reassigned).map { |k, v| "#{k}=#{v}" }.join(" ")
   end
 
+  # ASC-10. Carga las fechas de cada tarjeta (corte, límite de pago, día en que suele pagar) y mueve debit_day a
+  # card_usual_pay_day. Aditiva e idempotente, sin tocar saldos ni transacciones. Por defecto es prueba (no escribe):
+  # APPLY=1. Imprime solo conteos. La 1322 se carga como supuesto (card_dates_assumed).
+  #   bin/rails "ascent:cargar_fechas_de_tarjetas[correo]" APPLY=1
+  desc "ASC-10: carga las fechas de las tarjetas (corte, límite, día habitual de pago). APPLY=1 para escribir"
+  task :cargar_fechas_de_tarjetas, [ :email ] => :environment do |_task, args|
+    email = args[:email].presence || ENV.fetch("OWNER_EMAIL")
+    user = ::User.find_by!(email: email)
+    raise "La cuenta demo solo recibe el esquema" if user.demo
+
+    result = Finanzas::Interactors::MigrateCardDates.new.call(account_id: user.default_account.id, apply: ENV["APPLY"] == "1")
+    puts result.map { |k, v| "#{k}=#{v}" }.join(" ")
+  end
+
+  # ASC-10. Propone el medio de pago (pesos o tarjeta) de cada obligación recurrente según con qué se pagaron las
+  # últimas 3 veces; las que no son claras quedan por revisar. Por defecto es prueba (no escribe): APPLY=1.
+  #   bin/rails "ascent:proponer_medios_de_pago[correo]" APPLY=1
+  desc "ASC-10: propone el medio de pago de las obligaciones recurrentes. APPLY=1 para escribir"
+  task :proponer_medios_de_pago, [ :email ] => :environment do |_task, args|
+    email = args[:email].presence || ENV.fetch("OWNER_EMAIL")
+    user = ::User.find_by!(email: email)
+    raise "La cuenta demo solo recibe el esquema" if user.demo
+
+    result = Finanzas::Interactors::ProposeObligationPaymentMethods.new.call(account_id: user.default_account.id,
+                                                                             apply: ENV["APPLY"] == "1")
+    puts result.map { |k, v| "#{k}=#{v}" }.join(" ")
+  end
+
   # ASC-8. Crea (si no existe) la cuenta de pasivo de una tarjeta. Aditivo e idempotente. APPLY=1 para escribir.
   #   bin/rails "ascent:crear_tarjeta[correo]" LAST4=1322 NAME=Suscripciones DEBIT_DAY=25 INSTALLMENT_DEBT_IDS=9 APPLY=1
   desc "ASC-8: crea la cuenta de pasivo de una tarjeta de crédito. APPLY=1 para escribir"

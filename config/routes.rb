@@ -79,6 +79,10 @@ Rails.application.routes.draw do
         end
       end
       resources :income_sources,       only: [ :index, :create, :update, :destroy ]
+      # ASC-10: ingresos extraordinarios esperados
+      resources :expected_incomes,     only: [ :index, :create, :destroy ] do
+        post :reconcile, on: :collection
+      end
       # ASC-6: cuentas en varias monedas
       resources :financial_accounts,   only: [ :index, :create, :update ] do
         member do

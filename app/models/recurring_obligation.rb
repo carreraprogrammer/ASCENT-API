@@ -3,6 +3,8 @@ class RecurringObligation < ApplicationRecord
 
   SOURCE_TYPES    = %w[Debt Investment SavingsGoal SinkingFund].freeze
   DEBT_SOURCE_TYPE = "Debt".freeze
+  # ASC-10: de dónde sale el pago. "card" suma a la tarjeta por pagar (payment_card_id = pasivo de la tarjeta).
+  PAYMENT_METHODS = %w[cash card].freeze
 
   belongs_to :user
   belongs_to :account,     optional: true
@@ -23,8 +25,10 @@ class RecurringObligation < ApplicationRecord
   validates :due_day, numericality: { in: 1..31 }, allow_nil: true
   validates :budget_category, inclusion: { in: BUDGET_CATEGORIES }, allow_nil: true
   validates :source_type, inclusion: { in: SOURCE_TYPES }, allow_nil: true
+  validates :payment_method, inclusion: { in: PAYMENT_METHODS }
 
   validate :source_reference_must_be_complete
+  validate :card_payment_requires_card
   validate :debt_source_must_exist
   validate :debt_source_must_use_credit_subcategory
   validate :credit_subcategory_requires_debt_source
@@ -36,6 +40,13 @@ class RecurringObligation < ApplicationRecord
 
   def debt_source?
     source_type == DEBT_SOURCE_TYPE
+  end
+
+  # ASC-10: asignar el medio de pago (a mano o con la propuesta inicial) deja la fecha en que se fijó; una
+  # obligación con fecha ya no vuelve a proponerse. Solo asigna atributos, no es un callback.
+  def payment_method=(value)
+    super
+    self.payment_method_reviewed_at ||= Time.current
   end
 
   def temporary?
@@ -52,6 +63,19 @@ class RecurringObligation < ApplicationRecord
   end
 
   private
+
+  def card_payment_requires_card
+    return unless payment_method == "card"
+
+    if payment_card_id.blank?
+      errors.add(:payment_card_id, "es obligatoria cuando el medio de pago es tarjeta")
+      return
+    end
+
+    cards = FinancialAccount.where(id: payment_card_id, kind: "liability")
+    cards = cards.where(account_id: account_id) if account_id.present?
+    errors.add(:payment_card_id, "debe ser una tarjeta de la cuenta") unless cards.exists?
+  end
 
   def source_reference_must_be_complete
     return if source_type.blank? && source_id.blank?

@@ -62,7 +62,8 @@ module Api
       def allowed_params
         params.permit(
           :name, :amount, :due_day, :category_id, :subcategory_id, :active,
-          :notes, :source_type, :source_id, :end_date
+          :notes, :source_type, :source_id, :end_date,
+          :payment_method, :payment_card_id # ASC-10: medio de pago (cash | card + tarjeta)
         ).to_h.symbolize_keys
       end
 

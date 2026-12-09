@@ -24,7 +24,8 @@ module Finanzas
 
       # @return [Hash] traslado + created: true|false
       def call(user_id:, account_id:, from_amount:, client_key: nil, from_account_id: nil, from_currency: nil,
-               to_account_id: nil, to_currency: nil, to_amount: nil, fee_amount: nil, date: nil, description: nil)
+               to_account_id: nil, to_currency: nil, to_amount: nil, fee_amount: nil, date: nil, description: nil,
+               metadata: {})
         client_key = client_key.presence || SecureRandom.uuid
         existing = @transfers.find_by_client_key(account_id: account_id, client_key: client_key)
         return existing.merge(created: false) if existing
@@ -52,7 +53,7 @@ module Finanzas
             from_amount: from_amount, to_amount: to_amount, date: date, year: date.year, month: date.month,
             description: description.presence || default_description(from, to),
             reference_rate: reference&.dig(:rate), fee_amount_cop: fee_cop, fee_side: fee_side, client_key: client_key,
-            metadata: { "reference_rate" => reference&.stringify_keys, "fx_gain_cop" => fx_gain }.compact
+            metadata: transfer_metadata(reference, fx_gain, metadata)
           )
           if fee_cop.positive?
             fee_txn = create_fee_transaction(user_id, account_id, transfer, fee_cop, fee_side == "to" ? to : from, date)
@@ -69,6 +70,11 @@ module Finanzas
       end
 
       private
+
+      # ASC-10: metadata extra del llamador (por ejemplo el patrón del pago de tarjeta y las compras que cubrió).
+      def transfer_metadata(reference, fx_gain, extra)
+        { "reference_rate" => reference&.stringify_keys, "fx_gain_cop" => fx_gain }.compact.merge((extra || {}).to_h.stringify_keys)
+      end
 
       def resolve_account(account_id, id, currency, fallback_default:)
         return @accounts.find(id, account_id: account_id) if id.present?

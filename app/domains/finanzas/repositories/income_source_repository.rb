@@ -112,6 +112,7 @@ module Finanzas
           expected_amount_native: record.expected_amount_native&.to_f,
           classification:     record.classification,
           cadence:            record.cadence,
+          day_of_week:        record.day_of_week,
           reliability_score:  record.reliability_score,
           last_confirmed_at:  record.last_confirmed_at,
           evidence_source:    record.evidence_source,

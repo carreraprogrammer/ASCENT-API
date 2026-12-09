@@ -17,12 +17,16 @@ module Finanzas
         @balances.call(account_id: account_id, include_archived: include_archived)
       end
 
-      def create(account_id:, name:, currency: nil, kind: nil, institution: nil, initial_balance: nil, initial_balance_date: nil)
+      def create(account_id:, name:, currency: nil, kind: nil, institution: nil, initial_balance: nil, initial_balance_date: nil,
+                     terminacion: nil, dia_corte: nil, dia_limite_pago: nil, dia_habitual_pago: nil)
         @repo.ensure_default!(account_id: account_id)
         account = nil
         ActiveRecord::Base.transaction do
           account = @repo.create(account_id: account_id, name: name, currency: currency.presence || FinancialAccount::MAIN_CURRENCY,
                                  kind: kind.presence || "asset", institution: institution)
+          card = { terminacion: terminacion, dia_corte: dia_corte, dia_limite_pago: dia_limite_pago,
+                   dia_habitual_pago: dia_habitual_pago }.reject { |_, v| v.to_s.strip.empty? }
+          @repo.update(account[:id], account_id: account_id, attrs: card) if card.any?
           if initial_balance.present? && BigDecimal(initial_balance.to_s).nonzero?
             record_initial_balance(account_id: account_id, financial_account_id: account[:id], amount: initial_balance,
                                    date: initial_balance_date)

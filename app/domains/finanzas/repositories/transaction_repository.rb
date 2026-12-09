@@ -148,6 +148,34 @@ module Finanzas
         record && map_to_entity(record)
       end
 
+      # ASC-10: compras con tarjeta (gasto confirmado en el pasivo de la tarjeta) entre dos fechas, de la más vieja a
+      # la más nueva. Solo conteos de lectura: { id:, date: Date, amount: Integer }.
+      def card_purchases(account_id:, financial_account_id:, from:, to:)
+        ::Transaction.where(account_id: account_id, financial_account_id: financial_account_id,
+                            transaction_type: "expense", status: "confirmed")
+                     .where("transactions.date >= ? AND transactions.date <= ?", from.iso8601, to.iso8601)
+                     .order(:date, :id)
+                     .filter_map do |r|
+          { id: r.id, date: Date.iso8601(r.date), amount: r.amount }
+        rescue Date::Error
+          nil
+        end
+      end
+
+      # ASC-10: ingresos confirmados que pueden cumplir un ingreso esperado (sin fuente de ingreso propia).
+      # Devuelve [{ id:, date:, amount: }] con el monto en la moneda del ingreso esperado.
+      def income_candidates(account_id:, currency:, from:, to:)
+        ::Transaction.where(account_id: account_id, transaction_type: "income", status: "confirmed",
+                            currency: currency, income_source_id: nil)
+                     .where("transactions.date >= ? AND transactions.date <= ?", from.iso8601, to.iso8601)
+                     .order(:date, :id)
+                     .filter_map do |r|
+          { id: r.id, date: Date.iso8601(r.date), amount: (r.original_amount || r.amount).to_d }
+        rescue Date::Error
+          nil
+        end
+      end
+
       def create(attrs)
         record = nil
         ::Transaction.transaction do
