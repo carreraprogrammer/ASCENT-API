@@ -18,7 +18,8 @@ RSpec.describe "Cash flow con dólares (ASC-10)" do
   include ActiveSupport::Testing::TimeHelpers
 
   let(:user) { create(:user, :confirmed) }
-  let(:headers) { auth_headers_for(user) }
+  # Se genera en cada uso (no memoizado): tras travel_to el JWT debe nacer en la fecha viajada, o caduca (1 h).
+  def headers = auth_headers_for(user)
   let(:account) { user.default_account }
   let(:obligation_amount) { 800_000 }
   let(:usd_initial) { 1000 }

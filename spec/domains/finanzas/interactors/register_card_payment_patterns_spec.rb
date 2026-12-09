@@ -202,10 +202,11 @@ RSpec.describe Finanzas::Interactors::RegisterCardPayment do
     end
   end
 
-  context "pago esperado del corte" do
+  context "pago esperado del corte", type: :request do
     include ActiveSupport::Testing::TimeHelpers
 
-    let(:headers) { auth_headers_for(user) }
+    # Se genera en cada uso: tras travel_to el JWT debe nacer en la fecha viajada (caduca en 1 h).
+    def headers = auth_headers_for(user)
     let!(:card) { create_card_7248(account, opening: 0) }
 
     before do

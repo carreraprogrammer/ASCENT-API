@@ -68,7 +68,7 @@ RSpec.describe Finanzas::Interactors::ProposeObligationPaymentMethods do
     expect(streaming.reload).to have_attributes(payment_method: "cash")
   end
 
-  describe "PATCH /api/v1/recurring_obligations/:id" do
+  describe "PATCH /api/v1/recurring_obligations/:id", type: :request do
     let(:headers) { auth_headers_for(user) }
 
     it "ASC-10: guarda payment_method y payment_card_id y los devuelve" do
