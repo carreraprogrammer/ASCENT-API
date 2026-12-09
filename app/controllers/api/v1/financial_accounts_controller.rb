@@ -25,7 +25,9 @@ module Api
 
       def update
         return unless require_scope!("transactions:create")
-        attrs = params.permit(:name, :kind, :institution, :archived, :currency).to_h.symbolize_keys
+        # ASC-10: terminación y fechas de la tarjeta (corte, límite de pago, día en que suele pagar).
+        attrs = params.permit(:name, :kind, :institution, :archived, :currency, :terminacion, :dia_corte, :dia_limite_pago,
+                              :dia_habitual_pago).to_h.symbolize_keys
         account = interactor.update(account_id: current_account.id, id: params[:id], attrs: attrs)
         render json: Finanzas::Presenters::FinancialAccountPresenter.single(account)
       end

@@ -16,7 +16,20 @@ module Finanzas
       end
 
       def self.resource(account)
-        { id: account[:id]&.to_s, type: "financial_accounts", attributes: account.slice(*ATTRS) }
+        { id: account[:id]&.to_s, type: "financial_accounts", attributes: account.slice(*ATTRS).merge(card_attributes(account)) }
+      end
+
+      # ASC-10: terminación y las tres fechas de la tarjeta (nil en las cuentas que no son tarjeta).
+      def self.card_attributes(account)
+        metadata = account[:metadata] || {}
+        card = account[:kind] == "liability" && metadata["card_last4"].present?
+        {
+          terminacion: card ? metadata["card_last4"].to_s : nil,
+          dia_corte: card ? metadata["card_cut_day"]&.to_i : nil,
+          dia_limite_pago: card ? metadata["card_payment_due_day"]&.to_i : nil,
+          dia_habitual_pago: card ? (metadata["card_usual_pay_day"] || metadata["debit_day"])&.to_i : nil,
+          fechas_supuestas: card ? metadata["card_dates_assumed"] == true : nil
+        }
       end
 
       def self.adjustment(adj)

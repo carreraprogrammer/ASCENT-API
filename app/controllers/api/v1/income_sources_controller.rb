@@ -84,6 +84,7 @@ module Api
           :active,
           :currency,               # ASC-6
           :expected_amount_native, # ASC-6: monto en la moneda de la fuente; expected_amount sigue en COP
+          :day_of_week,            # ASC-10: día de la semana de una fuente semanal (0 domingo .. 6 sábado; jueves = 4)
           schedules: [ :ordinal, :label, :expected_day_from, :expected_day_to, :expected_amount ]
         ).to_h.symbolize_keys
       end

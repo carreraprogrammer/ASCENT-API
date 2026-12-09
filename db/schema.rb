@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.0].define(version: 2026_12_07_150000) do
+ActiveRecord::Schema[8.0].define(version: 2026_12_09_100002) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -307,6 +307,23 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_07_150000) do
     t.index ["currency", "date"], name: "index_exchange_rates_on_currency_and_date", unique: true
   end
 
+  create_table "expected_incomes", force: :cascade do |t|
+    t.bigint "account_id", null: false
+    t.bigint "user_id", null: false
+    t.string "name", null: false
+    t.date "date", null: false
+    t.decimal "amount", precision: 15, scale: 2, null: false
+    t.string "currency", limit: 3, default: "COP", null: false
+    t.string "status", default: "expected", null: false
+    t.bigint "fulfilled_transaction_id"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["account_id", "status"], name: "index_expected_incomes_on_account_id_and_status"
+    t.index ["account_id"], name: "index_expected_incomes_on_account_id"
+    t.index ["fulfilled_transaction_id"], name: "index_expected_incomes_on_fulfilled_transaction_id"
+    t.index ["user_id"], name: "index_expected_incomes_on_user_id"
+  end
+
   create_table "feature_flags", force: :cascade do |t|
     t.bigint "account_id", null: false
     t.string "feature_key", null: false
@@ -395,6 +412,7 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_07_150000) do
     t.text "notes"
     t.string "currency", limit: 3, default: "COP", null: false
     t.decimal "expected_amount_native", precision: 15, scale: 2
+    t.integer "day_of_week"
     t.index ["account_id", "active"], name: "index_income_sources_on_account_id_and_active"
     t.index ["account_id", "classification"], name: "index_income_sources_on_account_id_and_classification"
     t.index ["account_id"], name: "index_income_sources_on_account_id"
@@ -518,11 +536,16 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_07_150000) do
     t.string "source_type"
     t.bigint "source_id"
     t.date "end_date"
+    t.string "payment_method", default: "cash", null: false
+    t.bigint "payment_card_id"
+    t.boolean "payment_method_needs_review", default: false, null: false
+    t.datetime "payment_method_reviewed_at"
     t.index ["account_id", "active"], name: "index_recurring_obligations_on_account_id_and_active"
     t.index ["account_id", "budget_category"], name: "index_recurring_obligations_on_account_budget_category"
     t.index ["account_id"], name: "index_recurring_obligations_on_account_id"
     t.index ["category_id"], name: "index_recurring_obligations_on_category_id"
     t.index ["end_date"], name: "index_recurring_obligations_on_end_date"
+    t.index ["payment_card_id"], name: "index_recurring_obligations_on_payment_card_id"
     t.index ["source_type", "source_id"], name: "index_recurring_obligations_on_source"
     t.index ["subcategory_id"], name: "index_recurring_obligations_on_subcategory_id"
     t.index ["user_id", "active"], name: "index_recurring_obligations_on_user_id_and_active"
@@ -786,6 +809,8 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_07_150000) do
   add_foreign_key "delegations", "service_accounts"
   add_foreign_key "delegations", "users"
   add_foreign_key "email_connections", "accounts"
+  add_foreign_key "expected_incomes", "accounts"
+  add_foreign_key "expected_incomes", "users"
   add_foreign_key "feature_flags", "accounts"
   add_foreign_key "financial_accounts", "accounts"
   add_foreign_key "financial_contexts", "accounts"

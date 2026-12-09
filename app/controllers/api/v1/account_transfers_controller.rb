@@ -33,8 +33,9 @@ module Api
 
       private
 
-      # ASC-8: pago de tarjeta (débito automático). El destino no se indica: se decide por monto y fecha.
-      # Aplicado o pendiente nuevo (needs_review, sin mover saldos): 201. Repetición: 200.
+      # ASC-8/ASC-10: pago de tarjeta (abono suelto o pago del corte). La tarjeta y el patrón no se indican: se deciden
+      # por monto, compras recientes, saldo y ventana del corte. Aplicado o pendiente nuevo (needs_review, sin mover
+      # saldos): 201. Repetición o pago anterior al 9 dic 2026 (skipped): 200.
       def create_card_payment
         p = params.permit(:from_amount, :date, :description, :client_key).to_h.symbolize_keys
         result = Finanzas::Interactors::RegisterCardPayment.new.call(

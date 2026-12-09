@@ -14,6 +14,14 @@ module Finanzas
                          .map { |r| to_h(r) }
       end
 
+      # ASC-10: ids de las compras que ya cubrió un pago de tarjeta (metadata.matched_purchase_ids) desde una fecha.
+      def matched_purchase_ids(account_id:, to_account_id:, since:)
+        ::AccountTransfer.where(account_id: account_id, to_financial_account_id: to_account_id)
+                         .where("account_transfers.date >= ?", since)
+                         .pluck(:metadata)
+                         .flat_map { |m| Array(m["matched_purchase_ids"]).map(&:to_i) }
+      end
+
       def create(attrs)
         to_h(::AccountTransfer.create!(attrs))
       rescue ActiveRecord::RecordInvalid => e
@@ -45,6 +53,7 @@ module Finanzas
           fee_transaction_id: record.fee_transaction_id,
           date: record.date.iso8601,
           description: record.description,
+          pattern: record.metadata["pattern"],
           client_key: record.client_key
         }
       end

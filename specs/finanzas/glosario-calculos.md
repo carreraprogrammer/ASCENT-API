@@ -135,13 +135,25 @@ invertir. La calcula la API; los agentes la obedecen sin re-derivarla.
 
 ---
 
-## Flujo de caja (ASC-8, `GET /api/v1/cash_flow`)
+## Flujo de caja (ASC-8 y ASC-10, `GET /api/v1/cash_flow`)
 
 ```
-pesos_disponibles = saldo de las cuentas de activo en COP        (los dólares no entran)
-neto_hoy          = pesos_disponibles − tarjeta_por_pagar.total
+pesos_disponibles = saldo de las cuentas de activo en COP        (los dólares se muestran aparte)
+neto_total        = pesos_disponibles + dólares a la TRM del día - tarjeta_por_pagar.total
+neto_solo_pesos   = pesos_disponibles - tarjeta_por_pagar.total   (neto_hoy es el mismo valor, un ciclo más)
+neto_hoy (ASC-8)  = pesos_disponibles − tarjeta_por_pagar.total
 saldo(día)        = saldo(día anterior) + ingresos(día) − obligaciones(día) − débito_tarjeta(día)
-margen_libre (hasta fin de mes) = ingresos esperados por llegar + pesos disponibles
+margen_libre (ASC-10, hasta fin de mes) = pesos + dólares a TRM + ingresos esperados (pesos y USD)
+                                          - obligaciones pendientes - tarjeta por pagar
+margen_libre (ASC-8) = ingresos esperados por llegar + pesos disponibles
                                   − obligaciones pendientes − débito de tarjeta
 ```
-**Explicación plana:** "Pesos disponibles" es lo que hay hoy en pesos. "Neto" es eso menos lo que debes de la tarjeta. El margen libre sí cuenta el ingreso que falta por llegar, y la pantalla muestra su fórmula. Los dólares se muestran en dólares con su equivalente a la TRM del día, pero no suman a los pesos. La proyección va día por día hasta el próximo ingreso y hasta fin de mes; el punto más bajo es el menor saldo del tramo y, si es negativo, `faltante` dice cuánto falta y qué día. Lo de hoy se da por incluido en el saldo de hoy. Las cuotas de deudas ligadas a una tarjeta salen en el débito de la tarjeta, no como obligación aparte.
+**Explicación plana:** "Pesos disponibles" es lo que hay hoy en pesos. "Neto" es eso menos lo que debes de la tarjeta. El margen libre sí cuenta el ingreso que falta por llegar, y la pantalla muestra su fórmula. Los dólares se muestran en dólares con su equivalente a la TRM del día, pero no suman a los pesos. La proyección va día por día hasta el próximo ingreso y hasta fin de mes; el punto más bajo es el menor saldo del tramo y, si es negativo, `faltante` dice cuánto falta y qué día. Lo de hoy se da por incluido en el saldo de hoy. Las cuotas de deudas ligadas a una tarjeta salen en el pago de la tarjeta, no como obligación aparte.
+
+**ASC-10 (reemplaza lo anterior donde se contradice):** "Neto" suma los dólares a la TRM del día; el neto solo en pesos no los cuenta. El margen libre usa la fórmula de ASC-10 (incluye dólares y el ingreso esperado en USD y extraordinario).
+- **Titular** (`titular.tipo`): `convertir_usd` cuando faltan pesos pero alcanzan los dólares (cuántos USD convertir, a cuántos pesos equivale y qué día); `faltante` ("Te faltan ...") solo cuando no alcanza ni con dólares; `alcanza` si no falta nada.
+- **Tarjeta por pagar, por tarjeta:** `dia_corte`, `dia_limite_pago` y `dia_habitual_pago` (el día en que Daniel suele pagar; si falta cae a `debit_day`), `proximo_pago_habitual`, `limite_sin_intereses` (primer día límite de pago posterior al próximo corte) y `pago_esperado_corte` (lo que se debe de la tarjeta; baja con cada abono suelto). La proyección paga la tarjeta en su día habitual de pago. Las tarjetas no se debitan solas.
+- **Obligaciones con tarjeta** (`recurring_obligations.payment_method = card` + `payment_card_id`): no bajan los pesos; suben la tarjeta por pagar en su fecha (`obligaciones_tarjeta`) y salen en el pago de esa tarjeta.
+- **Ingresos en USD:** una fuente semanal (`cadence = weekly`) con su `day_of_week` (0 domingo .. 6 sábado; GEM = jueves, 4) reparte su monto mensual entre los días de la semana que tiene el mes (monto / jueves del mes). Se muestra en `ingresos_usd` con su equivalente `ingresos_usd_cop` a la TRM y no se suma al saldo en pesos. Sin `day_of_week` no se proyecta. No cuenta como "próximo ingreso" (ese sigue siendo el de pesos).
+- **Ingreso extraordinario esperado** (`/api/v1/expected_incomes`: nombre, fecha, monto, moneda): entra a la proyección en su fecha mientras está `expected`; al llegar un ingreso real confirmado de la misma moneda, sin fuente de ingreso propia, entre 3 días antes y 15 después y dentro del 10% del monto, queda `fulfilled` (con `fulfilled_transaction_id`) y sale, sin contarse dos veces.
+- Pago del corte e intereses de tarjeta: ver `medios-de-pago.md` sección 10 (el residuo va a "Costos financieros").

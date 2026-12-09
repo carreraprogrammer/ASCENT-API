@@ -17,6 +17,10 @@ class IncomeSource < ApplicationRecord
   validates :cadence, inclusion: { in: CADENCES }, allow_nil: true
   validates :currency, inclusion: { in: FinancialAccount::CURRENCIES }
   validates :reliability_score, numericality: { in: 0..100 }, allow_nil: true
+  # ASC-10: día de la semana de una fuente semanal (0 domingo .. 6 sábado). Una fuente semanal en pesos nueva lo exige.
+  # Las fuentes semanales en otra moneda ya existentes en ASC-6 no lo traían: no se rechazan, pero sin día no se proyectan.
+  validates :day_of_week, inclusion: { in: 0..6 }, allow_nil: true
+  validates :day_of_week, presence: true, on: :create, if: -> { cadence == "weekly" && currency == FinancialAccount::MAIN_CURRENCY }
   validate  :day_range_valid
 
   scope :active, -> { where(active: true).order(:expected_day_from) }
