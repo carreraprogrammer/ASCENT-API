@@ -89,15 +89,20 @@ module Finanzas
         records = ::FinancialAccount.where(account_id: account_id).to_a
         default = records.find(&:is_default)
         default_key = default&.id || :default
+        liabilities = records.select { |r| r.kind == "liability" }.map(&:id).to_set
         balances = Hash.new { |h, k| h[k] = BigDecimal("0") }
-        balances[default_key] += legacy_default_balance(account_id, default&.id)
+        balances[default_key] += legacy_default_balance(account_id, default&.id, records)
 
         others = records.reject(&:is_default).map(&:id)
         if others.any?
+          # ASC-8: en un pasivo (tarjeta) el saldo es deuda positiva: un gasto la sube y un ingreso la baja.
           ::Transaction.where(account_id: account_id, status: "confirmed", financial_account_id: others)
                        .group(:financial_account_id, :transaction_type)
                        .sum(Arel.sql("COALESCE(original_amount, amount)"))
-                       .each { |(fa_id, type), sum| balances[fa_id] += (type == "income" ? sum.to_d : -sum.to_d) }
+                       .each do |(fa_id, type), sum|
+            signed = type == "income" ? sum.to_d : -sum.to_d
+            balances[fa_id] += liabilities.include?(fa_id) ? -signed : signed
+          end
           ::BalanceAdjustment.where(account_id: account_id, financial_account_id: others)
                              .group(:financial_account_id)
                              .sum(Arel.sql("COALESCE(original_amount, amount)"))
@@ -106,12 +111,22 @@ module Finanzas
 
         ::AccountTransfer.where(account_id: account_id).find_each do |t|
           fee = t.fee_amount_cop.to_d
-          balances[t.to_financial_account_id]   += t.to_amount + (t.fee_side == "to" ? fee : 0)
-          balances[t.from_financial_account_id] -= t.from_amount - (t.fee_side == "from" ? fee : 0)
+          into = t.to_amount + (t.fee_side == "to" ? fee : 0)
+          out  = t.from_amount - (t.fee_side == "from" ? fee : 0)
+          # Un traslado hacia un pasivo lo paga (baja la deuda); uno desde un pasivo la sube.
+          balances[t.to_financial_account_id]   += liabilities.include?(t.to_financial_account_id) ? -into : into
+          balances[t.from_financial_account_id] -= liabilities.include?(t.from_financial_account_id) ? -out : out
         end
 
         records.each { |r| balances[r.id] } # cuentas sin movimientos quedan en 0
         balances
+      end
+
+      # ASC-8: pasivos que son tarjetas de crédito (metadata.card_last4), con su configuración.
+      def cards_for(account_id:)
+        ::FinancialAccount.active.where(account_id: account_id, kind: "liability")
+                          .where("COALESCE(metadata->>'card_last4', '') <> ''")
+                          .order(:id).map { |r| to_h(r) }
       end
 
       def movements?(record)
@@ -122,7 +137,7 @@ module Finanzas
 
       private
 
-      def legacy_default_balance(account_id, default_id)
+      def legacy_default_balance(account_id, default_id, records = [])
         rows = ::Transaction
           .where(account_id: account_id, status: "confirmed", currency: FinancialAccount::MAIN_CURRENCY,
                  financial_account_id: [ nil, default_id ].uniq)
@@ -131,6 +146,14 @@ module Finanzas
 
         months_with_expense = rows.each_with_object(Set.new) do |((year, month, type), _amount), set|
           set << [ year, month ] if type == "expense"
+        end
+        # ASC-8: los gastos con tarjeta ya no son de la Principal, pero siguen marcando el mes como
+        # "con gasto"; así reasignarlos al pasivo no hace desaparecer los ingresos de ese mes.
+        liability_ids = records.select { |r| r.kind == "liability" && r.currency == FinancialAccount::MAIN_CURRENCY }.map(&:id)
+        if liability_ids.any?
+          ::Transaction.where(account_id: account_id, status: "confirmed", transaction_type: "expense",
+                              currency: FinancialAccount::MAIN_CURRENCY, financial_account_id: liability_ids)
+                       .distinct.pluck(:year, :month).each { |ym| months_with_expense << ym }
         end
 
         from_transactions = rows.sum do |(year, month, type), amount|
@@ -154,6 +177,7 @@ module Finanzas
           currency: record.currency,
           kind: record.kind,
           institution: record.institution,
+          metadata: record.metadata,
           is_default: record.is_default,
           archived: record.archived_at.present?,
           created_at: record.created_at

@@ -86,6 +86,9 @@ Rails.application.routes.draw do
         end
       end
       resources :account_transfers,    only: [ :index, :create ]
+      # ASC-8: flujo de caja y reversos de compras con tarjeta
+      get  "cash_flow",            to: "cash_flow#show"
+      post "transaction_reversals", to: "transaction_reversals#create"
       get "exchange_rates", to: "exchange_rates#show"
       resources :recurring_obligations, only: [ :index, :create, :update, :destroy ]
       resources :planned_expenses,     only: [ :index, :create, :update, :destroy ]

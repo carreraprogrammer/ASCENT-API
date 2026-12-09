@@ -65,6 +65,25 @@ module Finanzas
           end
         end
 
+        resolved_payment_source = payment_source.presence || infer_payment_source(
+          transaction_type: transaction_type,
+          concept: concept,
+          product: product,
+          metadata: metadata
+        )
+        # ASC-8: una compra con tarjeta pertenece al pasivo de su tarjeta (no a la Principal).
+        card = resolve_card(account_id: account_id, transaction_type: transaction_type, payment_source: resolved_payment_source,
+                            financial_account_id: financial_account_id, currency: currency, concept: concept,
+                            product: product, metadata: metadata)
+        if card
+          if card[:account]
+            financial_account_id = card[:account][:id]
+          else
+            status = "pending" if status == "confirmed"
+            metadata["review_reason"] = "unknown_card"
+          end
+        end
+
         year, month = parse_date(date)
         date = normalize_date(date, year, month)
         # ASC-6: moneda y cuenta. `amount` queda en COP (equivalente con la TRM de la fecha).
@@ -116,13 +135,6 @@ module Finanzas
           debt_id: debt_id,
           recurring_obligation_id: resolved_recurring_obligation_id
         )
-        resolved_payment_source = payment_source.presence || infer_payment_source(
-          transaction_type: transaction_type,
-          concept: concept,
-          product: product,
-          metadata: metadata
-        )
-
         txn = @repo.create(
           user_id: user_id,
           account_id: account_id,
@@ -175,6 +187,25 @@ module Finanzas
       end
 
       private
+
+      CARD_TEXT = /\btc\s*#?(\d{4})\b/i.freeze
+
+      # ASC-8: terminación de la tarjeta de una compra (metadata.card_last4, o "TC 7248" en el producto/concepto).
+      # Devuelve nil si la cuenta no usa tarjetas como pasivo (comportamiento anterior), o
+      # { account: <pasivo> } / { account: nil } (terminación desconocida: queda por revisar).
+      def resolve_card(account_id:, transaction_type:, payment_source:, financial_account_id:, currency:, concept:, product:, metadata:)
+        return nil unless transaction_type == "expense" && payment_source == "credit_card"
+        return nil if financial_account_id.present?
+        return nil if currency.present? && currency.to_s.upcase != FinancialAccount::MAIN_CURRENCY
+
+        cards = @accounts.cards_for(account_id: account_id)
+        return nil if cards.empty?
+
+        last4 = metadata["card_last4"].to_s.gsub(/\D/, "").last(4).presence
+        last4 ||= [ product, concept, metadata["card"], metadata["raw_text"] ].compact.join(" ")[CARD_TEXT, 1]
+        card = cards.find { |c| c[:metadata]["card_last4"].to_s == last4 } if last4
+        { account: card }
+      end
 
       def infer_payment_source(transaction_type:, concept:, product:, metadata:)
         return nil unless transaction_type == "expense"

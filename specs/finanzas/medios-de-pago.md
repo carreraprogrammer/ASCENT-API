@@ -189,3 +189,17 @@ No se hace backfill retroactivo. El usuario no necesita categorizar el pasado.
 - Soporte para múltiples tarjetas de crédito con pools separados. El pool es único por cuenta. Si en el futuro se necesita separar por tarjeta, se agrega un campo `payment_source_label` opcional sin reescribir el modelo.
 - Interés y comisiones de tarjeta. Cuando el banco agrega cargos al saldo (no compras del usuario), eso se trata como una nueva transacción categorizada en "cargas financieras". No es parte de este flujo.
 - Alertas de fecha de corte. Futuro.
+
+---
+
+## 10. ASC-8: la tarjeta de crédito es un pasivo
+
+Esto reemplaza al pool único de la sección 9 en las cuentas que tienen tarjetas como pasivo.
+
+- **Cuenta de pasivo por tarjeta.** `FinancialAccount` con `kind: liability` y `metadata`: `card_last4` (terminación que trae el correo), `debit_day` (día del débito automático, 25 o 26) e `installment_debt_ids` (deudas a cuotas ligadas a la tarjeta; su `monthly_payment` es la cuota). El saldo de un pasivo se lee como deuda positiva: un gasto la sube, un ingreso o un traslado hacia el pasivo la baja.
+- **Compra con tarjeta** (`payment_source = credit_card`): `CreateTransaction` la asigna al pasivo de su tarjeta (terminación en `metadata.card_last4`, o "TC 7248" en el producto/concepto). No toca la Principal y sigue contando como gasto del mes (presupuesto, ritmo diario); lo que cambia es que no es salida de caja. Sin terminación conocida (y con tarjetas configuradas) queda `pending`, sin cuenta, con `metadata.review_reason = unknown_card`. Si la cuenta no tiene tarjetas como pasivo, se mantiene el comportamiento anterior.
+- **Reverso** (`POST /api/v1/transaction_reversals`: `card_last4`, `amount`, `date`, `client_key`, `source`): la compra confirmada más reciente de esa tarjeta con ese monto pasa a `status = transfer` (fuera de gastos y de saldos; no se borra) y baja el pasivo. Idempotente por `client_key`. Sin compra: 404 `purchase_not_found`.
+- **Pago de la tarjeta** (`POST /api/v1/account_transfers` con `kind: credit_card_payment`, `from_amount`, `date`, `client_key`; "Descuento Pago Tarjeta de Credito"): traslado de la Principal al pasivo, nunca gasto. Del débito, la cuota de las deudas ligadas se registra como abono a la deuda y el resto es el traslado al pasivo de gastos.
+- **Heurística de tarjeta** (el correo no la dice): (a) el monto coincide con saldo + cuotas de las deudas ligadas, o solo con el saldo, de una tarjeta; (b) si hay varias, se desempata por fecha: día de débito +- 3 días. Una única candidata se aplica. Varias empatadas (`ambiguous_card_payment`) o ninguna (`no_card_match`) dejan una transacción `pending` por revisar y no mueven saldos (`attributes.status = needs_review`).
+- **Migración** (`ascent:migrar_compras_de_tarjeta`, `ascent:crear_tarjeta`): reasigna las compras posteriores al corte al pasivo y corrige los ajustes de saldo por la suma exacta en la misma transacción; aborta si el saldo de alguna cuenta cambia. Idempotente, con auditoría, sin borrar nada; la cuenta demo no se toca.
+- **Flujo de caja** (`GET /api/v1/cash_flow`): ver `glosario-calculos.md`.

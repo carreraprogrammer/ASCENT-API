@@ -20,6 +20,8 @@ module Api
 
       def create
         return unless require_scope!("transactions:create")
+        return create_card_payment if params[:kind] == "credit_card_payment"
+
         p = params.permit(:from_account_id, :from_currency, :to_account_id, :to_currency, :from_amount, :to_amount,
                           :fee_amount, :date, :description, :client_key).to_h.symbolize_keys
         transfer = Finanzas::Interactors::CreateAccountTransfer.new.call(
@@ -27,6 +29,21 @@ module Api
         )
         render json: Finanzas::Presenters::FinancialAccountPresenter.transfer(transfer),
                status: transfer[:created] ? :created : :ok
+      end
+
+      private
+
+      # ASC-8: pago de tarjeta (débito automático). El destino no se indica: se decide por monto y fecha.
+      # Aplicado: 201 (200 si ya existía). Ambiguo: 200 con attributes.status = "needs_review" y sin mover saldos.
+      def create_card_payment
+        p = params.permit(:from_amount, :date, :description, :client_key).to_h.symbolize_keys
+        result = Finanzas::Interactors::RegisterCardPayment.new.call(
+          user_id: current_owner_user_id, account_id: current_account.id, amount: p[:from_amount], date: p[:date],
+          concept: p[:description], client_key: p[:client_key]
+        )
+        render json: { data: { id: (result[:transfer_id] || result[:transaction_id]).to_s, type: "account_transfers",
+                               attributes: result.except(:transfer_id, :created).merge(kind: "credit_card_payment") } },
+               status: result[:status] == "applied" && result[:created] ? :created : :ok
       end
     end
   end

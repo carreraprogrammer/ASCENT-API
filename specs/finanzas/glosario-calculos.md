@@ -132,3 +132,16 @@ invertir. La calcula la API; los agentes la obedecen sin re-derivarla.
 ## Notas de drift
 - `safe_to_deploy` ya no existe como interactor (`LiquidityProjection` referenciado
   en CLAUDE.md no está en el código). El guardarraíl real es `commitment_gap`.
+
+---
+
+## Flujo de caja (ASC-8, `GET /api/v1/cash_flow`)
+
+```
+pesos_disponibles = saldo de las cuentas de activo en COP        (los dólares no entran)
+neto_hoy          = pesos_disponibles − tarjeta_por_pagar.total
+saldo(día)        = saldo(día anterior) + ingresos(día) − obligaciones(día) − débito_tarjeta(día)
+margen_libre (hasta fin de mes) = ingresos esperados por llegar + pesos disponibles
+                                  − obligaciones pendientes − débito de tarjeta
+```
+**Explicación plana:** "Pesos disponibles" es lo que hay hoy en pesos. "Neto" es eso menos lo que debes de la tarjeta. El margen libre sí cuenta el ingreso que falta por llegar, y la pantalla muestra su fórmula. Los dólares se muestran en dólares con su equivalente a la TRM del día, pero no suman a los pesos. La proyección va día por día hasta el próximo ingreso y hasta fin de mes; el punto más bajo es el menor saldo del tramo y, si es negativo, `faltante` dice cuánto falta y qué día. Lo de hoy se da por incluido en el saldo de hoy. Las cuotas de deudas ligadas a una tarjeta salen en el débito de la tarjeta, no como obligación aparte.
