@@ -495,6 +495,20 @@ Fases disponibles: `debt_payoff` · `emergency_fund` · `investing` · `wealth_b
 
 ---
 
+## Auditoría de escrituras del cromo (ASC-7)
+
+Cada escritura hecha con el scope `ascent:write` a través de los endpoints `cromo` queda registrada en la tabla `audit_events`, con:
+
+- el actor (`actor`, y `client_id` / `service_account_id` cuando aplica),
+- la herramienta (`tool`),
+- el registro afectado (`record_type` y `record_id`),
+- el estado antes y después (`before` y `after`),
+- la clave de idempotencia (`idempotency_key`). Es única por cuenta, así que repetir una clave no duplica el evento.
+
+No hay herramientas de borrado: el scope `cromo` en `config/routes.rb` solo expone `GET` y `POST`, sin `DELETE`, `PUT` ni `PATCH`.
+
+---
+
 ## Endpoints Auth y Roles (heredados del boilerplate)
 
 ```
