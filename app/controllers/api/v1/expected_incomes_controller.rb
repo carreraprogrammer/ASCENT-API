@@ -9,8 +9,17 @@ module Api
       def index
         return unless require_scope!("income_sources:read")
 
-        Finanzas::Interactors::ReconcileExpectedIncomes.new.call(account_id: current_account.id)
-        render json: Finanzas::Presenters::ExpectedIncomePresenter.collection(repo.for_account(account_id: current_account.id))
+        # Lectura pura: el cumplimiento se calcula en memoria y no se persiste.
+        rows = Finanzas::Interactors::ReconcileExpectedIncomes.new.preview(account_id: current_account.id)
+        render json: Finanzas::Presenters::ExpectedIncomePresenter.collection(rows)
+      end
+
+      # Persiste el cumplimiento de los esperados que ya tienen su ingreso real.
+      def reconcile
+        return unless require_scope!("income_sources:update")
+
+        count = Finanzas::Interactors::ReconcileExpectedIncomes.new.call(account_id: current_account.id)
+        render json: { meta: { fulfilled: count } }
       end
 
       def create

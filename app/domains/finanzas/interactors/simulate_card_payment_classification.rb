@@ -16,7 +16,7 @@ module Finanzas
       def call(account_id:, payments:)
         counts = { abono_suelto: 0, pago_corte: 0, por_revisar: 0, gasto: 0 }
         consumed = Set.new
-        ordered = Array(payments).sort_by { |payment| payment[:date].to_s }
+        ordered = Array(payments).sort_by { |payment| [ payment[:date].to_s, payment[:client_key].to_s ] }
         ordered.each do |payment|
           decision = @classifier.call(account_id: account_id, amount: payment[:amount].to_i, date: Date.iso8601(payment[:date].to_s),
                                       consumed_ids: consumed)

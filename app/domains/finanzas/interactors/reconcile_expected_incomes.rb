@@ -16,23 +16,37 @@ module Finanzas
         @transactions = transactions
       end
 
-      # @return [Integer] cuántos esperados se cumplieron en esta llamada
-      def call(account_id:)
+      # Lectura pura: qué esperados pendientes ya tienen su ingreso real. No escribe.
+      # @return [Array<Array(Hash, Hash)>] pares [esperado, transacción]
+      def matches(account_id:)
         pending = @expected.pending_for(account_id: account_id)
-        return 0 if pending.empty?
+        return [] if pending.empty?
 
         today = (Time.now.utc - 5 * 3600).to_date
         claimed = @expected.claimed_transaction_ids(account_id: account_id)
-        fulfilled = 0
-        pending.each do |income|
+        pending.filter_map do |income|
           match = best_match(account_id, income, today, claimed)
           next unless match
 
-          @expected.fulfill!(income[:id], transaction_id: match[:id])
           claimed << match[:id]
-          fulfilled += 1
+          [ income, match ]
         end
-        fulfilled
+      end
+
+      # Los esperados de la cuenta con el cumplimiento calculado en memoria (no escribe).
+      def preview(account_id:)
+        found = matches(account_id: account_id).to_h { |income, tx| [ income[:id], tx[:id] ] }
+        @expected.for_account(account_id: account_id).map do |e|
+          found.key?(e[:id]) ? e.merge(status: "fulfilled", fulfilled_transaction_id: found[e[:id]]) : e
+        end
+      end
+
+      # Persiste el cumplimiento (acción explícita, no una lectura).
+      # @return [Integer] cuántos esperados se cumplieron en esta llamada
+      def call(account_id:)
+        pairs = matches(account_id: account_id)
+        pairs.each { |income, tx| @expected.fulfill!(income[:id], transaction_id: tx[:id]) }
+        pairs.size
       end
 
       private

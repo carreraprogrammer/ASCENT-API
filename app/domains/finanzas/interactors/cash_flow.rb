@@ -35,8 +35,6 @@ module Finanzas
 
       def call(account_id:)
         today = (Time.now.utc - 5 * 3600).to_date
-        # Un ingreso extraordinario esperado cuyo ingreso real ya llegó sale de la proyección.
-        @reconcile.call(account_id: account_id)
         summary = @balances.call(account_id: account_id)
         rows = summary[:accounts]
         cop = ->(r) { r[:currency] == FinancialAccount::MAIN_CURRENCY }
@@ -133,12 +131,23 @@ module Finanzas
       def interest_free_limit(cut, due, today)
         return nil unless cut && due
 
+        # El último corte <= hoy cierra el extracto que se paga ahora; su límite sigue vigente mientras no venza.
         this_month = clamp(today.year, today.month, cut)
-        next_cut = this_month >= today ? this_month : clamp(today.next_month.year, today.next_month.month, cut)
-        limit = clamp(next_cut.year, next_cut.month, due)
-        return limit if limit > next_cut
+        previous = today.prev_month
+        last_cut = this_month <= today ? this_month : clamp(previous.year, previous.month, cut)
+        limit = payment_limit(last_cut, due)
+        return limit if limit >= today
 
-        following = next_cut.next_month
+        following = last_cut.next_month
+        payment_limit(clamp(following.year, following.month, cut), due)
+      end
+
+      # Primer día límite de pago posterior a ese corte.
+      def payment_limit(cut_date, due)
+        limit = clamp(cut_date.year, cut_date.month, due)
+        return limit if limit > cut_date
+
+        following = cut_date.next_month
         clamp(following.year, following.month, due)
       end
 
@@ -204,7 +213,10 @@ module Finanzas
 
       # ASC-10: ingresos extraordinarios esperados que todavía no llegan.
       def extra_entries(account_id, today)
-        @expected.pending_for(account_id: account_id).select { |e| e[:date] > today }.map do |e|
+        # El cumplimiento se calcula en memoria (lectura pura): un esperado con su ingreso real ya llegado sale.
+        fulfilled = @reconcile.matches(account_id: account_id).map { |income, _tx| income[:id] }
+        @expected.pending_for(account_id: account_id).reject { |e| fulfilled.include?(e[:id]) }
+                 .select { |e| e[:date] > today }.map do |e|
           { date: e[:date], amount: e[:amount].to_d, currency: e[:currency], name: e[:name] }
         end
       end

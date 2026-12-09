@@ -21,7 +21,7 @@ module Finanzas
     class ClassifyCardPayment
       ABONO_LOOKBACK_DAYS = 7
       CONSUMED_LOOKBACK_DAYS = 70
-      MAX_SUBSET_POOL = 16
+      MAX_SUBSET_POOL = 12
       INTEREST_FLOOR = 50_000
       INTEREST_RATIO = BigDecimal("0.1")
       ABONO = "abono_suelto".freeze
@@ -95,7 +95,10 @@ module Finanzas
         single = pool.find { |p| p[:amount] == amount }
         return [ single ] if single
 
-        items = pool.last(MAX_SUBSET_POOL)
+        # Con más candidatas que el tope no se prueban combinaciones (2^n): queda por revisar.
+        return nil if pool.size > MAX_SUBSET_POOL
+
+        items = pool
         (2..items.size).each do |size|
           hit = items.combination(size).find { |combo| combo.sum { |p| p[:amount] } == amount }
           return hit if hit

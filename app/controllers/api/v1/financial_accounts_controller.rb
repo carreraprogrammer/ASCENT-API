@@ -43,7 +43,8 @@ module Api
       private
 
       def create_params
-        params.permit(:name, :currency, :kind, :institution, :initial_balance, :initial_balance_date).to_h.symbolize_keys
+        params.permit(:name, :currency, :kind, :institution, :initial_balance, :initial_balance_date,
+                      :terminacion, :dia_corte, :dia_limite_pago, :dia_habitual_pago).to_h.symbolize_keys
       end
 
       def interactor

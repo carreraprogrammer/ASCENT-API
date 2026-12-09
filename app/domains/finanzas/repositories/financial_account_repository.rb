@@ -164,6 +164,7 @@ module Finanzas
         end
 
         metadata = (record.metadata || {}).dup
+        before = metadata.dup
         card_attrs.each do |field, value|
           key = CARD_FIELDS.fetch(field)
           if value.to_s.strip.empty?
@@ -174,7 +175,9 @@ module Finanzas
             metadata[key] = valid_day(field, value)
           end
         end
-        metadata["card_dates_assumed"] = false if (card_attrs.keys & CARD_DATE_FIELDS).any?
+        # Solo se apaga el marcador si algún valor de fecha cambió: reenviar las mismas fechas no las verifica.
+        date_keys = CARD_DATE_FIELDS.map { |f| CARD_FIELDS.fetch(f) }
+        metadata["card_dates_assumed"] = false if date_keys.any? { |k| before[k].to_s != metadata[k].to_s }
         metadata
       end
 
