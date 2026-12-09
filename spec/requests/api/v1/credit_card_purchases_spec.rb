@@ -81,16 +81,22 @@ RSpec.describe "Credit card purchases as liability (ASC-8)" do
     expect(balance_of("Suscripciones")).to eq(0.0)
   end
 
-  it "ASC-8 reversión: una compra reversada baja el pasivo y anula el gasto del mes" do
+  it "ASC-8 reversión: una compra reversada baja el pasivo, deja Principal igual, anula el gasto del mes y no borra la fila" do
     post_purchase(amount: 200_000, last4: "7248", key: "p5")
     id = json.dig("data", "id")
     expect(balance_of("LifeMiles gastos")).to eq(1_200_000.0)
+    expect(expense_confirmed).to eq(700_000)
 
-    delete "/api/v1/transactions/#{id}", headers: headers
+    post "/api/v1/transaction_reversals",
+         params: { card_last4: "7248", amount: 200_000, date: "2026-12-11", client_key: "gmail:rev-p5" },
+         headers: headers
 
-    expect(response).to have_http_status(:no_content).or have_http_status(:ok)
+    expect(response).to have_http_status(:created)
     expect(balance_of("LifeMiles gastos")).to eq(1_000_000.0)
     expect(balance_of("Principal")).to eq(2_500_000.0)
     expect(expense_confirmed).to eq(500_000)
+    row = Transaction.find_by(id: id)
+    expect(row).to be_present
+    expect(row.status).to eq("transfer")
   end
 end
