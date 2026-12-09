@@ -131,12 +131,13 @@ module Finanzas
       def interest_free_limit(cut, due, today)
         return nil unless cut && due
 
-        # El último corte <= hoy cierra el extracto que se paga ahora; su límite sigue vigente mientras no venza.
+        # El último corte <= hoy cierra el extracto que se paga ahora; su límite sigue vigente hasta el día anterior
+        # a ese límite (el día del límite ya cuenta como vencido y pasa al del corte siguiente).
         this_month = clamp(today.year, today.month, cut)
         previous = today.prev_month
         last_cut = this_month <= today ? this_month : clamp(previous.year, previous.month, cut)
         limit = payment_limit(last_cut, due)
-        return limit if limit >= today
+        return limit if limit > today
 
         following = last_cut.next_month
         payment_limit(clamp(following.year, following.month, cut), due)
