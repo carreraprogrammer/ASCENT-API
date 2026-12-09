@@ -6,20 +6,19 @@ module Api
 
       def index
         return unless require_scope!("income_sources:read")
-        render json: {
-          data: repo.for_account(
-            current_account.id,
-            filters: income_source_filters,
-            sort_by: params[:sort_by],
-            sort_dir: normalized_sort_dir(params[:sort_dir], default: "asc")
-          )
-        }
+        sources = repo.for_account(
+          current_account.id,
+          filters: income_source_filters,
+          sort_by: params[:sort_by],
+          sort_dir: normalized_sort_dir(params[:sort_dir], default: "asc")
+        )
+        render json: { data: with_cop_equivalent(sources) }
       end
 
       def create
         return unless require_scope!("income_sources:update")
         source = repo.create(allowed_params.merge(user_id: current_owner_user_id, account_id: current_account.id))
-        render json: { data: source }, status: :created
+        render json: { data: with_cop_equivalent([ source ]).first }, status: :created
       rescue => e
         render_unprocessable(e.message)
       end
@@ -27,7 +26,7 @@ module Api
       def update
         return unless require_scope!("income_sources:update")
         source = repo.update(params[:id], allowed_params, account_id: current_account.id)
-        render json: { data: source }
+        render json: { data: with_cop_equivalent([ source ]).first }
       rescue ActiveRecord::RecordNotFound => e
         render json: { errors: [ { status: "404", detail: e.message } ] }, status: :not_found
       rescue => e
@@ -43,6 +42,27 @@ module Api
       end
 
       private
+
+      # ASC-8: expected_amount_cop se calcula al responder (TRM del día) y no se almacena.
+      # En COP es expected_amount; en USD, expected_amount_native por la TRM (nil si no hay TRM).
+      def with_cop_equivalent(sources)
+        rate = nil
+        sources.map do |source|
+          cop = if source[:currency].to_s.upcase == "USD" && source[:expected_amount_native]
+            rate = usd_rate if rate.nil?
+            rate ? (source[:expected_amount_native].to_d * rate.to_d).round.to_i : nil
+          else
+            source[:expected_amount]
+          end
+          source.merge(expected_amount_cop: cop)
+        end
+      end
+
+      def usd_rate
+        Finanzas::Interactors::ResolveExchangeRate.new.call(currency: "USD")[:rate] || false
+      rescue Finanzas::Errors::ExchangeRateUnavailable
+        false
+      end
 
       def repo
         @repo ||= Finanzas::Repositories::IncomeSourceRepository.new
