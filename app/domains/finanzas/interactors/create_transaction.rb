@@ -19,6 +19,10 @@ module Finanzas
         @rates              = rates
       end
 
+      # ASC-12: días de distancia (inclusive) dentro de los que dos ingresos iguales de la misma fuente se consideran
+      # un posible duplicado. Ver specs/finanzas/glosario-calculos.md.
+      POSSIBLE_DUPLICATE_WINDOW_DAYS = 3
+
       AUTOMATED_SOURCES = %w[telegram gmail].freeze
 
       def call(user_id:, account_id:, date:, concept:, amount:, transaction_type: "expense",
@@ -110,7 +114,23 @@ module Finanzas
         )
         # ASC-6: un ingreso en otra moneda que se vincula a una fuente declarada en esa moneda
         # (GEM en USD) entra confirmado, como la quincena.
-        if status == "pending" && transaction_type == "income" && fx[:currency] != FinancialAccount::MAIN_CURRENCY &&
+        # ASC-12: el mismo pago puede llegar en dos correos (anuncio y confirmación). Si hay otro ingreso de la misma
+        # fuente, moneda y monto dentro de la ventana, este queda pendiente por revisar y no se autoconfirma.
+        possible_duplicate_id = nil
+        # Aplica a todo ingreso automatizado con fuente resuelta, también si llega ya confirmado (ruta determinista).
+        if transaction_type == "income" && resolved_income_source_id.present? && AUTOMATED_SOURCES.include?(source.to_s)
+          possible_duplicate_id = @repo.find_possible_duplicate_income(
+            account_id: account_id, user_id: user_id, income_source_id: resolved_income_source_id,
+            currency: fx[:currency], amount: amount.to_i, original_amount: fx[:original_amount],
+            date: date, source_event_id: source_event_id, window_days: POSSIBLE_DUPLICATE_WINDOW_DAYS
+          )
+          if possible_duplicate_id
+            metadata["possible_duplicate_of"] = possible_duplicate_id
+            status = "pending"
+          end
+        end
+        if status == "pending" && transaction_type == "income" && possible_duplicate_id.nil? &&
+           fx[:currency] != FinancialAccount::MAIN_CURRENCY &&
            foreign_source_match?(account_id, resolved_income_source_id, fx[:currency])
           status = "confirmed"
           metadata["auto_confirmed_reason"] = "income_source_match"
