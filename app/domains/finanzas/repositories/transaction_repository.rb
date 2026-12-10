@@ -148,6 +148,23 @@ module Finanzas
         record && map_to_entity(record)
       end
 
+      # ASC-12: ingreso previo (pendiente o confirmado) del mismo usuario con la misma fuente resuelta, moneda y monto
+      # original (en COP, el monto) dentro de la ventana de días, con otro source_event_id. Devuelve el id o nil.
+      def find_possible_duplicate_income(account_id:, user_id:, income_source_id:, currency:, amount:, original_amount:,
+                                         date:, source_event_id:, window_days:)
+        day = Date.iso8601(date.to_s)
+        scope = ::Transaction.where(account_id: account_id, user_id: user_id, transaction_type: "income",
+                                    income_source_id: income_source_id, currency: currency,
+                                    status: ::Transaction::COUNTED_STATUSES)
+                             .where("transactions.date >= ? AND transactions.date <= ?",
+                                    (day - window_days).iso8601, (day + window_days).iso8601)
+        scope = original_amount.present? ? scope.where(original_amount: original_amount) : scope.where(amount: amount)
+        scope = scope.where("transactions.source_event_id IS NULL OR transactions.source_event_id <> ?", source_event_id) if source_event_id.present?
+        scope.order(:date, :id).first&.id
+      rescue Date::Error
+        nil
+      end
+
       # ASC-10: compras con tarjeta (gasto confirmado en el pasivo de la tarjeta) entre dos fechas, de la más vieja a
       # la más nueva. Solo conteos de lectura: { id:, date: Date, amount: Integer }.
       def card_purchases(account_id:, financial_account_id:, from:, to:)
