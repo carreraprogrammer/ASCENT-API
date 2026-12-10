@@ -23,7 +23,7 @@ module Finanzas
       # un posible duplicado. Ver specs/finanzas/glosario-calculos.md.
       POSSIBLE_DUPLICATE_WINDOW_DAYS = 3
 
-      AUTOMATED_SOURCES =%w[telegram gmail].freeze
+      AUTOMATED_SOURCES = %w[telegram gmail].freeze
 
       def call(user_id:, account_id:, date:, concept:, amount:, transaction_type: "expense",
                  product: nil, category_id: nil, subcategory_id: nil,
@@ -117,13 +117,17 @@ module Finanzas
         # ASC-12: el mismo pago puede llegar en dos correos (anuncio y confirmación). Si hay otro ingreso de la misma
         # fuente, moneda y monto dentro de la ventana, este queda pendiente por revisar y no se autoconfirma.
         possible_duplicate_id = nil
-        if status == "pending" && transaction_type == "income" && resolved_income_source_id.present?
+        # Aplica a todo ingreso automatizado con fuente resuelta, también si llega ya confirmado (ruta determinista).
+        if transaction_type == "income" && resolved_income_source_id.present? && AUTOMATED_SOURCES.include?(source.to_s)
           possible_duplicate_id = @repo.find_possible_duplicate_income(
             account_id: account_id, user_id: user_id, income_source_id: resolved_income_source_id,
             currency: fx[:currency], amount: amount.to_i, original_amount: fx[:original_amount],
             date: date, source_event_id: source_event_id, window_days: POSSIBLE_DUPLICATE_WINDOW_DAYS
           )
-          metadata["possible_duplicate_of"] = possible_duplicate_id if possible_duplicate_id
+          if possible_duplicate_id
+            metadata["possible_duplicate_of"] = possible_duplicate_id
+            status = "pending"
+          end
         end
         if status == "pending" && transaction_type == "income" && possible_duplicate_id.nil? &&
            fx[:currency] != FinancialAccount::MAIN_CURRENCY &&
