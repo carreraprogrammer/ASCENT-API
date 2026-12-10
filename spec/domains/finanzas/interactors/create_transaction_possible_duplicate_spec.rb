@@ -76,6 +76,36 @@ RSpec.describe Finanzas::Interactors::CreateTransaction, "possible duplicate inc
     expect(Transaction.where(transaction_type: "income").count).to eq(1)
   end
 
+  # Hallazgo de revisión: AGENTS manda los ingresos con fuente conocida ya confirmados (status "confirmed").
+  context "when the automated adapter sends the income already confirmed" do
+    it "ASC-12 CA6: a confirmed gmail income with resolved source one day after an equal one is lowered to pending with possible_duplicate_of and does not move the balance" do
+      first = income(date: "2026-12-03", event: "gmail:msg-aaa-1", status: "confirmed")
+      expect(first.status).to eq("confirmed")
+      balance_before = usd_balance
+      total_before = total_cop
+      expect(balance_before).to eq(850.0)
+
+      second = income(date: "2026-12-04", event: "gmail:msg-bbb-2", status: "confirmed")
+
+      record = Transaction.find(second.id)
+      expect(record.status).to eq("pending")
+      expect(record.metadata["possible_duplicate_of"]).to eq(first.id)
+      expect(usd_balance).to eq(balance_before)
+      expect(total_cop).to eq(total_before)
+      expect(Transaction.where(transaction_type: "income", currency: "USD").count).to eq(2)
+    end
+
+    it "ASC-12 CA7: the same two confirmed gmail incomes seven days apart are both confirmed and both move the balance" do
+      first = income(date: "2026-12-01", event: "gmail:msg-aaa-1", status: "confirmed")
+      second = income(date: "2026-12-08", event: "gmail:msg-bbb-2", status: "confirmed")
+
+      expect(first.status).to eq("confirmed")
+      expect(second.status).to eq("confirmed")
+      expect(Transaction.find(second.id).metadata).not_to have_key("possible_duplicate_of")
+      expect(usd_balance).to eq(1700.0)
+    end
+  end
+
   context "without a resolved income source" do
     let!(:source) { nil }
 
