@@ -166,6 +166,14 @@ RSpec.describe "Possible transfer income over HTTP (ASC-13)" do
       expect(attrs["metadata"]).not_to have_key("possible_transfer")
     end
 
+    it "ASC-13 CA6: a COP income without the mark and without financial_account_id keeps financial_account_id null" do
+      post_income(possible_transfer: nil)
+
+      expect(response).to have_http_status(:created)
+      expect(json.dig("data", "attributes", "financial_account_id")).to be_nil
+      expect(Transaction.find(json.dig("data", "id")).financial_account_id).to be_nil
+    end
+
     it "ASC-13 CA6: a pending income without the mark confirms with PATCH and no acknowledge" do
       post_income(possible_transfer: nil, status: "pending")
       id = json.dig("data", "id")
