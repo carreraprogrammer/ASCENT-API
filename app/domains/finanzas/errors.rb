@@ -20,6 +20,14 @@ module Finanzas
         super(msg)
       end
     end
+    # ASC-13: errores de la marca metadata.possible_transfer (invalid_possible_transfer, possible_transfer_unresolved).
+    class PossibleTransferError < InvalidTransaction
+      attr_reader :code
+      def initialize(msg = nil, code: "invalid_possible_transfer")
+        @code = code
+        super(msg)
+      end
+    end
     class ExchangeRateUnavailable < StandardError; end
     class FinancialAccountNotFound < StandardError; end
     class DuplicateTransaction < StandardError
