@@ -18,7 +18,7 @@ module Api
         name debt_type original_amount current_balance monthly_payment interest_rate payoff_date notes
         due_day active source_type source_id end_date amount_limit
         currency kind institution description from_account_id from_currency to_account_id to_currency from_amount
-        to_amount fee_amount
+        to_amount fee_amount acknowledge_possible_transfer
       ].freeze
 
       rescue_from Finanzas::CromoErrors::Invalid do |e|
@@ -29,6 +29,10 @@ module Api
       end
       # ASC-6: errores de cuentas y monedas (no_account_for_currency, same_account, ...), con su código.
       rescue_from Finanzas::Errors::CurrencyError do |e|
+        render json: { errors: [ { status: "422", code: e.code, detail: e.message } ] }, status: :unprocessable_entity
+      end
+      # ASC-13: marca possible_transfer invalida o sin reconocer.
+      rescue_from Finanzas::Errors::PossibleTransferError do |e|
         render json: { errors: [ { status: "422", code: e.code, detail: e.message } ] }, status: :unprocessable_entity
       end
       rescue_from Finanzas::Errors::ExchangeRateUnavailable do
@@ -75,8 +79,11 @@ module Api
       def confirm_transaction
         return unless require_scope!("transactions:update")
 
-        audited("confirmar_transaccion", request_input: { id: params[:id] }) do
-          Finanzas::Interactors::Cromo::ConfirmTransaction.new.call(account_id: current_account.id, id: params[:id])
+        acknowledge = input[:acknowledge_possible_transfer]
+        audited("confirmar_transaccion", request_input: { id: params[:id], acknowledge_possible_transfer: acknowledge }.compact) do
+          Finanzas::Interactors::Cromo::ConfirmTransaction.new.call(
+            account_id: current_account.id, id: params[:id], acknowledge_possible_transfer: acknowledge
+          )
         end
       end
 

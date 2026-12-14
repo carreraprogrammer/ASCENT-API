@@ -88,6 +88,13 @@ module Finanzas
           end
         end
 
+        # ASC-13: un ingreso que parece un traslado entre cuentas propias llega marcado en metadata.possible_transfer.
+        possible_transfer = validate_possible_transfer!(metadata, transaction_type)
+        if possible_transfer && financial_account_id.blank? &&
+           (currency.blank? || currency.to_s.upcase == FinancialAccount::MAIN_CURRENCY)
+          financial_account_id = @accounts.ensure_default!(account_id: account_id)[:id]
+        end
+
         year, month = parse_date(date)
         date = normalize_date(date, year, month)
         # ASC-6: moneda y cuenta. `amount` queda en COP (equivalente con la TRM de la fecha).
@@ -134,6 +141,11 @@ module Finanzas
            foreign_source_match?(account_id, resolved_income_source_id, fx[:currency])
           status = "confirmed"
           metadata["auto_confirmed_reason"] = "income_source_match"
+        end
+        # ASC-13: la marca fuerza pending; solo una persona la reconoce al confirmar.
+        if possible_transfer
+          status = "pending"
+          metadata["review_reason"] = "possible_transfer"
         end
         resolved_sinking_fund_id = resolve_sinking_fund_id(
           account_id: account_id,
@@ -207,6 +219,21 @@ module Finanzas
       end
 
       private
+
+      # ASC-13: devuelve la marca si es valida, nil si no viene. Exige un ingreso y una razon legible.
+      def validate_possible_transfer!(metadata, transaction_type)
+        mark = metadata["possible_transfer"]
+        return nil if mark.nil?
+
+        unless transaction_type == "income" && mark.respond_to?(:key?)
+          raise Finanzas::Errors::PossibleTransferError.new("possible_transfer solo aplica a un ingreso, con la forma del contrato")
+        end
+        if mark.to_h.stringify_keys["reason"].to_s.strip.empty?
+          raise Finanzas::Errors::PossibleTransferError.new("possible_transfer.reason es obligatorio")
+        end
+
+        mark
+      end
 
       CARD_TEXT = /(?:\btc\s*#?|\*{2,}\s*)(\d{4})\b/i.freeze
 

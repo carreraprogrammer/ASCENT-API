@@ -176,7 +176,8 @@ module Api
           "[TransactionsController#update] invalid transaction_id=#{params[:id].inspect} " \
           "raw_date=#{params[:date].inspect} detail=#{e.message.inspect}"
         )
-        render json: { errors: [ { status: "422", title: "Invalid Transaction", detail: e.message } ] },
+        render json: { errors: [ { status: "422", title: "Invalid Transaction", detail: e.message,
+                                   code: e.respond_to?(:code) ? e.code : "validation_error" } ] },
                status: :unprocessable_entity
       end
 
@@ -254,6 +255,7 @@ module Api
           :income_source_id, :sinking_fund_id, :savings_goal_id,
           :covers_period_month, :covers_period_year,
           :financial_account_id, :currency, :original_amount, :exchange_rate,
+          :acknowledge_possible_transfer,
           metadata: {}
         ).to_h.symbolize_keys
         category_repo.resolve_codes(p, account_id: current_account.id)

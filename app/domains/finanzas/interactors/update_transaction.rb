@@ -20,6 +20,7 @@ module Finanzas
                                   :sinking_fund_id, :savings_goal_id,
                                   :covers_period_month, :covers_period_year,
                                   :financial_account_id)
+        acknowledge = %w[true 1].include?(attrs[:acknowledge_possible_transfer].to_s)
         # ASC-6: mover una transacción de cuenta solo entre cuentas de su misma moneda.
         if permitted[:financial_account_id].present?
           target = ::FinancialAccount.find_by(id: permitted[:financial_account_id], account_id: account_id)
@@ -90,6 +91,20 @@ module Finanzas
         if permitted[:category_id].present? || permitted[:subcategory_id].present?
           base_meta = (transaction.metadata || {}).except("conflict_reason", "conflict_notes", "suggested_subcategory_code")
           permitted[:metadata] = base_meta.merge(permitted[:metadata] || {})
+        end
+
+        # ASC-13: un ingreso marcado como posible traslado no se confirma sin reconocer la marca.
+        existing_meta = transaction.metadata || {}
+        if permitted[:status] == "confirmed" && transaction.status == "pending" &&
+           existing_meta["possible_transfer"].present? && existing_meta["possible_transfer_acknowledged_at"].blank?
+          unless acknowledge
+            raise Finanzas::Errors::PossibleTransferError.new(
+              "Este movimiento parece un traslado entre cuentas propias; conviertelo en traslado o reconocelo para confirmarlo",
+              code: "possible_transfer_unresolved"
+            )
+          end
+          permitted[:metadata] = existing_meta.merge(permitted[:metadata] || {})
+                                              .merge("possible_transfer_acknowledged_at" => Time.current.iso8601)
         end
 
         was_pending = transaction.status == "pending"
