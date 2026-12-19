@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.0].define(version: 2026_12_09_100002) do
+ActiveRecord::Schema[8.0].define(version: 2026_12_19_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -540,6 +540,8 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_09_100002) do
     t.bigint "payment_card_id"
     t.boolean "payment_method_needs_review", default: false, null: false
     t.datetime "payment_method_reviewed_at"
+    t.jsonb "omit_periods", default: [], null: false
+    t.date "pause_until"
     t.index ["account_id", "active"], name: "index_recurring_obligations_on_account_id_and_active"
     t.index ["account_id", "budget_category"], name: "index_recurring_obligations_on_account_budget_category"
     t.index ["account_id"], name: "index_recurring_obligations_on_account_id"
@@ -702,6 +704,7 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_09_100002) do
     t.string "currency", limit: 3, default: "COP", null: false
     t.decimal "original_amount", precision: 15, scale: 2
     t.decimal "exchange_rate", precision: 14, scale: 4
+    t.string "obligation_period"
     t.index ["account_id", "covers_period_year", "covers_period_month"], name: "index_transactions_on_account_covers_period", where: "(covers_period_month IS NOT NULL)"
     t.index ["account_id", "debt_id", "year", "month"], name: "index_transactions_on_account_debt_period"
     t.index ["account_id", "income_source_id", "year", "month"], name: "index_transactions_on_account_income_source_period"
