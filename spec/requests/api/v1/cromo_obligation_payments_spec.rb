@@ -259,11 +259,12 @@ RSpec.describe "Cromo: pagos a obligaciones y pausas (ASC-14)" do
       expect(upcoming(days: 60).map { |o| o["due_date"] }).to eq([ "2027-02-02" ])
     end
 
-    it "ASC-14 CA3.1: pause_until inclusive, un vencimiento el mismo 31 de enero tampoco cuenta" do
+    it "ASC-14 CA3.1: pause_until es inclusivo: no cuenta ningún vencimiento hasta el 31 de enero, el siguiente es el 28 de febrero" do
       obligation.update!(due_day: 31)
       cromo_post("recurring_obligations", { id: obligation.id, pause_until: "2027-01-31" })
 
-      expect(upcoming(days: 45).map { |o| o["due_date"] }).to eq([ "2026-12-31" ])
+      # 2026-12-31 y 2027-01-31 caen dentro de la pausa (fecha <= pause_until); 2027-03-31 queda fuera de los 90 días.
+      expect(upcoming(days: 90).map { |o| o["due_date"] }).to eq([ "2027-02-28" ])
     end
 
     it "ASC-14 CA3.1: crear con omit_periods lo guarda en la obligación nueva" do
