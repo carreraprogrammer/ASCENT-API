@@ -19,6 +19,8 @@ module Api
         due_day active source_type source_id end_date amount_limit
         currency kind institution description from_account_id from_currency to_account_id to_currency from_amount
         to_amount fee_amount
+        transaction_id obligation_id period days payment_type interest pause_until cadence classification
+        expected_day_from expected_day_to day_of_week
       ].freeze
 
       rescue_from Finanzas::CromoErrors::Invalid do |e|
@@ -50,6 +52,15 @@ module Api
           page: input[:page], per_page: input[:per_page]
         )
         render json: result
+      end
+
+      # GET /api/v1/cromo/transactions/:id — una transacción para explicar su clasificación (ASC-14). Sin la metadata
+      # completa (puede traer el texto del correo).
+      def show_transaction
+        return unless require_scope!("transactions:read")
+
+        render json: { data: Finanzas::Interactors::Cromo::GetTransaction.new.call(account_id: current_account.id,
+                                                                                    id: params[:id]) }
       end
 
       # GET /api/v1/cromo/period_summary — resumen_periodo
@@ -84,7 +95,13 @@ module Api
       def reclassify_transaction
         return unless require_scope!("transactions:update")
 
-        changes = input.slice(*Finanzas::Interactors::Cromo::ReclassifyTransaction::FIELDS, :category_code, :subcategory_code)
+        changes = input.slice(*Finanzas::Interactors::Cromo::ReclassifyTransaction::FIELDS,
+                              *Finanzas::Interactors::Cromo::ReclassifyTransaction::EXTRAS, :category_code, :subcategory_code)
+        # ASC-14: ligar una deuda o una obligación además exige el scope de esa escritura.
+        # Desligar (llave presente con null) exige lo mismo.
+        return if changes.key?(:debt_id) && !require_scope!("debts:update")
+        return if changes.key?(:recurring_obligation_id) && !require_scope!("recurring_obligations:update")
+
         audited("reclasificar_transaccion", request_input: changes.merge(id: params[:id])) do
           Finanzas::Interactors::Cromo::ReclassifyTransaction.new.call(account_id: current_account.id, id: params[:id],
                                                                         changes: changes)
@@ -118,6 +135,59 @@ module Api
         audited("crear_o_editar_obligacion") do
           Finanzas::Interactors::Cromo::UpsertObligation.new.call(account_id: current_account.id,
                                                                   user_id: current_owner_user_id, attrs: input)
+        end
+      end
+
+      # GET /api/v1/cromo/upcoming_obligations — obligaciones_proximas (ASC-14)
+      def upcoming_obligations
+        return unless require_scope!("recurring_obligations:read")
+
+        render json: { data: Finanzas::Interactors::Cromo::ListUpcomingObligations.new.call(
+          account_id: current_account.id, from: input[:from], days: input[:days]
+        ) }
+      end
+
+      # POST /api/v1/cromo/obligation_payments — aplicar_pago_a_obligacion (ASC-14)
+      def apply_obligation_payment
+        return unless require_scope!("recurring_obligations:update")
+
+        audited("aplicar_pago_a_obligacion") do
+          Finanzas::Interactors::Cromo::ApplyObligationPayment.new.apply(
+            account_id: current_account.id, transaction_id: input[:transaction_id], obligation_id: input[:obligation_id],
+            period: input[:period]
+          )
+        end
+      end
+
+      # POST /api/v1/cromo/obligation_payments/unapply — desaplicar_pago_a_obligacion (ASC-14)
+      def unapply_obligation_payment
+        return unless require_scope!("recurring_obligations:update")
+
+        audited("desaplicar_pago_a_obligacion") do
+          Finanzas::Interactors::Cromo::ApplyObligationPayment.new.unapply(account_id: current_account.id,
+                                                                           transaction_id: input[:transaction_id])
+        end
+      end
+
+      # POST /api/v1/cromo/debt_payments — registrar_pago_deuda (ASC-14)
+      def debt_payment
+        return unless require_scope!("debts:update")
+
+        audited("registrar_pago_deuda") do
+          Finanzas::Interactors::Cromo::ApplyDebtPayment.new.call(
+            account_id: current_account.id, transaction_id: input[:transaction_id], debt_id: input[:debt_id],
+            payment_type: input[:payment_type], interest: input[:interest]
+          )
+        end
+      end
+
+      # POST /api/v1/cromo/income_sources — crear_o_editar_fuente_de_ingreso (ASC-14)
+      def upsert_income_source
+        return unless require_scope!("income_sources:update")
+
+        audited("crear_o_editar_fuente_de_ingreso") do
+          Finanzas::Interactors::Cromo::UpsertIncomeSource.new.call(account_id: current_account.id,
+                                                                    user_id: current_owner_user_id, attrs: input)
         end
       end
 
@@ -205,7 +275,7 @@ module Api
       def input
         @input ||= begin
           raw = params[:cromo]
-          raw.respond_to?(:permit) ? raw.permit(*INPUT_KEYS, transaction_ids: []).to_h.symbolize_keys : {}
+          raw.respond_to?(:permit) ? raw.permit(*INPUT_KEYS, transaction_ids: [], omit_periods: [], payment_days: []).to_h.symbolize_keys : {}
         end
       end
 

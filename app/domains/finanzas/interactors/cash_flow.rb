@@ -21,13 +21,17 @@ module Finanzas
     class CashFlow
       MONTHS_ES = %w[enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre].freeze
       MONTHS_EN = %w[January February March April May June July August September October November December].freeze
+      RECEIVED_LOOKBACK_DAYS = 45
+      RECEIVED_TOLERANCE_DAYS = 10
       MARGIN_FORMULA = "pesos + dólares a TRM + ingresos esperados (pesos y USD) - obligaciones pendientes - tarjeta por pagar".freeze
 
       def initialize(balances: Finanzas::Interactors::AccountBalances.new,
                      rates: Finanzas::Interactors::ResolveExchangeRate.new,
                      reconcile: Finanzas::Interactors::ReconcileExpectedIncomes.new,
-                     expected: Finanzas::Repositories::ExpectedIncomeRepository.new)
+                     expected: Finanzas::Repositories::ExpectedIncomeRepository.new,
+                     query: Finanzas::Repositories::CromoQueryRepository.new)
         @balances = balances
+        @query = query
         @rates = rates
         @reconcile = reconcile
         @expected = expected
@@ -47,8 +51,12 @@ module Finanzas
 
         weekly = weekly_entries(account_id)
         extras = extra_entries(account_id, today)
+        obligations = obligation_entries(account_id, rows, cards)
+        schedule = Finanzas::Interactors::ObligationSchedule.new(
+          payments: @query.obligation_payments(account_id: account_id, obligation_ids: obligations.map { |o| o[:record].id })
+        )
         ctx = {
-          pesos: pesos, cards: cards, incomes: income_entries(account_id), obligations: obligation_entries(account_id, rows, cards),
+          pesos: pesos, cards: cards, incomes: income_entries(account_id, today), obligations: obligations, schedule: schedule,
           weekly: weekly, extras: extras.group_by { |e| e[:date] }, rate: usd_rate(usd, weekly, extras), dollars_cop: usd_cop
         }
         eom = today.end_of_month
@@ -181,16 +189,51 @@ module Finanzas
 
       # [{ day:, amount:, name: }]: un renglón por cada fecha esperada de cada fuente de ingreso en COP.
       # Las fuentes semanales con día de la semana van aparte (weekly_entries).
-      def income_entries(account_id)
+      def income_entries(account_id, today)
         sources = ::IncomeSource.active.where(account_id: account_id, currency: FinancialAccount::MAIN_CURRENCY).includes(:schedules)
-        sources.reject { |source| weekly_with_day?(source) }.flat_map do |source|
+        entries = sources.reject { |source| weekly_with_day?(source) }.flat_map do |source|
           parts = source.schedules.to_a
           if parts.any?
-            parts.map { |s| { day: s.expected_day_to, amount: s.expected_amount.to_i, name: source.name } }
+            parts.each_with_index.map do |s, i|
+              { source_id: source.id, key: "#{source.id}:#{i}", day: s.expected_day_to, amount: s.expected_amount.to_i, name: source.name }
+            end
           else
-            [ { day: source.expected_day_to, amount: source.expected_amount.to_i, name: source.name } ]
+            [ { source_id: source.id, key: "#{source.id}:0", day: source.expected_day_to, amount: source.expected_amount.to_i,
+                name: source.name } ]
           end
         end
+        mark_received(entries, account_id, today)
+      end
+
+      # ASC-14: un ingreso real ya recibido de la fuente cumple su fecha esperada más cercana (a RECEIVED_TOLERANCE_DAYS
+      # o menos): esa fecha no se proyecta otra vez. Cada ingreso cumple una sola fecha y cada fecha un solo ingreso.
+      def mark_received(entries, account_id, today)
+        return entries if entries.empty?
+
+        receipts = @query.income_receipts(account_id: account_id, source_ids: entries.map { |e| e[:source_id] }.uniq,
+                                          from: today - RECEIVED_LOOKBACK_DAYS, to: today)
+        return entries if receipts.empty?
+
+        dates = occurrences(entries, today - RECEIVED_LOOKBACK_DAYS - RECEIVED_TOLERANCE_DAYS, today + RECEIVED_TOLERANCE_DAYS)
+        pairs = []
+        receipts.each_with_index do |receipt, index|
+          dates.each do |occurrence|
+            next unless occurrence[:source_id] == receipt[:source_id]
+
+            distance = (occurrence[:date] - receipt[:date]).abs.to_i
+            pairs << [ distance, occurrence[:date], index, occurrence[:key] ] if distance <= RECEIVED_TOLERANCE_DAYS
+          end
+        end
+
+        used = Set.new
+        skipped = Hash.new { |hash, key| hash[key] = Set.new }
+        pairs.sort_by { |distance, date, index, _key| [ distance, date, index ] }.each do |_distance, date, index, key|
+          next if used.include?(index) || skipped[key].include?(date)
+
+          used << index
+          skipped[key] << date
+        end
+        entries.map { |entry| entry.merge(skip_dates: skipped[entry[:key]]) }
       end
 
       def weekly_with_day?(source)
@@ -229,7 +272,7 @@ module Finanzas
           o.source_type == "Debt" && linked.include?(o.source_id.to_i)
         end.map do |o|
           card_id = o.payment_method == "card" && card_ids.include?(o.payment_card_id) ? o.payment_card_id : nil
-          { day: o.due_day, amount: o.amount.to_i, name: o.name, end_date: o.end_date, card_id: card_id }
+          { day: o.due_day, amount: o.amount.to_i, name: o.name, end_date: o.end_date, card_id: card_id, record: o }
         end
       end
 
@@ -240,6 +283,7 @@ module Finanzas
             date = clamp(m.year, m.month, entry[:day])
             next unless date >= from && date <= to
             next if entry[:end_date] && date > entry[:end_date]
+            next if entry[:skip_dates]&.include?(date)
 
             entry.merge(date: date)
           end
@@ -260,7 +304,9 @@ module Finanzas
         from = today + 1
         in_range = from <= finish
         inc = in_range ? occurrences(ctx[:incomes], from, finish).group_by { |o| o[:date] } : {}
-        obl = in_range ? occurrences(ctx[:obligations], from, finish).group_by { |o| o[:date] } : {}
+        # ASC-14: no se suma un vencimiento cubierto por un pago, omitido ni pausado.
+        obl = in_range ? occurrences(ctx[:obligations], from, finish)
+                          .reject { |o| ctx[:schedule].excluded?(o[:record], o[:date]) }.group_by { |o| o[:date] } : {}
         pay_days = in_range ? card_payment_days(ctx[:cards], from, finish) : {}
         owed = ctx[:cards].to_h { |c| [ c[:financial_account_id], [ c[:saldo], 0 ].max ] }
 

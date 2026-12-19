@@ -162,6 +162,7 @@ Rails.application.routes.draw do
       # ASC-7: herramientas del cromo (MCP). Solo service account; escrituras auditadas e idempotentes, sin borrados.
       scope "cromo", controller: "cromo", as: "cromo" do
         get  "transactions",                 action: :transactions
+        get  "transactions/:id",             action: :show_transaction
         get  "period_summary",               action: :period_summary
         get  "budget",                       action: :budget
         post "transactions/:id/confirm",     action: :confirm_transaction
@@ -171,6 +172,12 @@ Rails.application.routes.draw do
         post "debts",                        action: :upsert_debt
         post "recurring_obligations",        action: :upsert_obligation
         post "budgets",                      action: :set_budget
+        # ASC-14: pagos a obligaciones y deudas, obligaciones próximas y fuentes de ingreso
+        get  "upcoming_obligations",         action: :upcoming_obligations
+        post "obligation_payments",          action: :apply_obligation_payment
+        post "obligation_payments/unapply",  action: :unapply_obligation_payment
+        post "debt_payments",                action: :debt_payment
+        post "income_sources",               action: :upsert_income_source
         # Sobre ASC-6 (cuentas y monedas)
         post "financial_accounts",                     action: :create_financial_account
         post "financial_accounts/:id/initial_balance", action: :initial_balance
