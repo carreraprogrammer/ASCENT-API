@@ -4,7 +4,8 @@ module Finanzas
       # ASC-7 (crear_o_editar_obligacion): con id edita; sin id edita la obligación activa con el mismo nombre o la
       # crea. Aplica las reglas del modelo (p. ej. la subcategoría Créditos exige una deuda ligada).
       class UpsertObligation
-        FIELDS = %i[name amount due_day category_id subcategory_id active notes source_type source_id end_date].freeze
+        FIELDS = %i[name amount due_day category_id subcategory_id active notes source_type source_id end_date
+                    omit_periods pause_until].freeze
 
         def initialize(audit_repo: Finanzas::Repositories::AuditEventRepository.new,
                        query_repo: Finanzas::Repositories::CromoQueryRepository.new,
@@ -16,7 +17,7 @@ module Finanzas
         end
 
         def call(account_id:, user_id:, attrs:)
-          attrs = @category_repo.resolve_codes(attrs.to_h.symbolize_keys, account_id: account_id)
+          attrs = normalize_pauses(@category_repo.resolve_codes(attrs.to_h.symbolize_keys, account_id: account_id))
           if attrs[:debt_id].present?                     # atajo: ligar a una deuda
             raise Finanzas::CromoErrors::Invalid, "deuda no encontrada" unless @query_repo.debt_in_account?(attrs[:debt_id], account_id: account_id)
 
@@ -47,6 +48,27 @@ module Finanzas
         end
 
         private
+
+        # ASC-14: omit_periods (["YYYY-MM"]) y pause_until (YYYY-MM-DD, vacío la quita) validados antes de escribir.
+        def normalize_pauses(attrs)
+          if attrs.key?(:omit_periods)
+            periods = Array(attrs[:omit_periods]).map(&:to_s)
+            unless periods.all? { |p| Finanzas::Interactors::ObligationSchedule.valid_period?(p) }
+              raise Finanzas::CromoErrors::Invalid, "omit_periods debe ser una lista de YYYY-MM"
+            end
+
+            attrs = attrs.merge(omit_periods: periods.uniq.sort)
+          end
+          if attrs.key?(:pause_until)
+            value = attrs[:pause_until].to_s.strip
+            begin
+              attrs = attrs.merge(pause_until: value.empty? ? nil : Date.iso8601(value))
+            rescue Date::Error
+              raise Finanzas::CromoErrors::Invalid, "pause_until debe ser YYYY-MM-DD"
+            end
+          end
+          attrs
+        end
 
         def refresh(account_id)
           @refresh.call(account_id: account_id)

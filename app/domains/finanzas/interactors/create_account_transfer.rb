@@ -43,6 +43,8 @@ module Finanzas
           positive_decimal(to_amount, "to_amount")
         end
 
+        validate_plausible_conversion!(from, to, from_amount, to_amount)
+
         reference = reference_rate(from, to, date)
         fee_cop, fee_side, fx_gain = compute_fee(from, to, from_amount, to_amount, reference, fee_amount)
 
@@ -84,6 +86,25 @@ module Finanzas
         raise Finanzas::Errors::CurrencyError.new("Falta la cuenta de origen (from_account_id o from_currency)")
       rescue Finanzas::Errors::FinancialAccountNotFound => e
         raise Finanzas::Errors::CurrencyError.new(e.message, code: "account_not_found")
+      end
+
+      # ASC-14: una moneda extranjera vale más que un peso, así que en una conversión el monto en esa moneda tiene que
+      # ser menor que el monto en pesos. Si no (p. ej. 500 USD -> 450 COP, o los montos cruzados de lado), no hay una
+      # conversión posible: se rechaza en vez de registrar un "costo de conversión" gigante.
+      def validate_plausible_conversion!(from, to, from_amount, to_amount)
+        main = FinancialAccount::MAIN_CURRENCY
+        return if from[:currency] == to[:currency]
+
+        foreign_amount, cop_amount =
+          if to[:currency] == main && from[:currency] != main then [ from_amount, to_amount ]
+          elsif from[:currency] == main && to[:currency] != main then [ to_amount, from_amount ]
+          end
+        return if foreign_amount.nil? || foreign_amount < cop_amount
+
+        raise Finanzas::Errors::CurrencyError.new(
+          "El monto en #{from[:currency] == main ? to[:currency] : from[:currency]} no puede ser mayor o igual al monto en COP",
+          code: "implausible_conversion"
+        )
       end
 
       # TRM del día para la moneda extranjera del traslado (nil si ambas cuentas comparten moneda).

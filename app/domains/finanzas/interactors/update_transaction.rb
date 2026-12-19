@@ -19,7 +19,7 @@ module Finanzas
                                   :debt_id, :recurring_obligation_id, :income_source_id,
                                   :sinking_fund_id, :savings_goal_id,
                                   :covers_period_month, :covers_period_year,
-                                  :financial_account_id)
+                                  :financial_account_id, :obligation_period)
         # ASC-6: mover una transacción de cuenta solo entre cuentas de su misma moneda.
         if permitted[:financial_account_id].present?
           target = ::FinancialAccount.find_by(id: permitted[:financial_account_id], account_id: account_id)

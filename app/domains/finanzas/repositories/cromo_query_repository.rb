@@ -63,6 +63,46 @@ module Finanzas
                              .where("LOWER(name) = ?", name.to_s.strip.downcase).order(:id).pick(:id)
       end
 
+      def income_source_id_by_name(name, account_id:)
+        ::IncomeSource.where(account_id: account_id).where("LOWER(name) = ?", name.to_s.strip.downcase).order(:id).pick(:id)
+      end
+
+      def income_source_payment_days(id, account_id:)
+        ::IncomeSourceSchedule.where(income_source_id: ::IncomeSource.where(id: id, account_id: account_id).select(:id))
+                              .reorder(:ordinal).pluck(:expected_day_to)
+      end
+
+      def obligation(id, account_id:)
+        ::RecurringObligation.find_by(id: id, account_id: account_id)
+      end
+
+      def obligation_in_account?(id, account_id:)
+        ::RecurringObligation.exists?(id: id, account_id: account_id)
+      end
+
+      # ASC-14: pagos ligados a obligaciones (gastos contados) con su fecha real y el período guardado, si lo tienen.
+      # [{ id:, obligation_id:, date: Date, period: String | nil }]
+      def obligation_payments(account_id:, obligation_ids:)
+        return [] if obligation_ids.blank?
+
+        ::Transaction.where(account_id: account_id, recurring_obligation_id: obligation_ids,
+                            status: ::Transaction::COUNTED_STATUSES)
+                     .map do |t|
+          { id: t.id, obligation_id: t.recurring_obligation_id, date: parse_date(t), period: t.obligation_period.presence }
+        end
+      end
+
+      # ASC-14: ingresos contados ligados a una fuente entre from y to (Date, inclusive): [{ source_id:, date: }].
+      def income_receipts(account_id:, source_ids:, from:, to:)
+        return [] if source_ids.blank?
+
+        ::Transaction.where(account_id: account_id, income_source_id: source_ids, transaction_type: "income",
+                            status: ::Transaction::COUNTED_STATUSES)
+                     .where("(year * 100 + month) BETWEEN ? AND ?", from.year * 100 + from.month, to.year * 100 + to.month)
+                     .map { |t| { source_id: t.income_source_id, date: parse_date(t) } }
+                     .select { |r| r[:date] >= from && r[:date] <= to }
+      end
+
       def financial_account_id_by_name(name, account_id:)
         ::FinancialAccount.where(account_id: account_id).where("LOWER(name) = ?", name.to_s.strip.downcase).pick(:id)
       end
