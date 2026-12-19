@@ -26,6 +26,27 @@ module Finanzas
              .reverse
       end
 
+      # ASC-14: un movimiento de la cuenta con su clasificación y el razonamiento guardado (metadata), o nil. La
+      # metadata completa no sale: solo classification_reasoning.
+      def transaction_for_reading(id, account_id:)
+        record = ::Transaction.includes(:category, :subcategory).find_by(id: id, account_id: account_id)
+        return nil unless record
+
+        meta = record.metadata.is_a?(Hash) ? record.metadata : {}
+        reasoning = meta["classification_reasoning"]
+        {
+          id: record.id.to_s,
+          concept: record.concept,
+          amount: record.amount,
+          date: parse_date(record).iso8601,
+          transaction_type: record.transaction_type,
+          category: record.category && { id: record.category.id, code: record.category.code, name: record.category.name },
+          subcategory: record.subcategory && { id: record.subcategory.id, code: record.subcategory.code,
+                                               name: record.subcategory.name },
+          classification_reasoning: reasoning.is_a?(String) && reasoning.present? ? reasoning : nil
+        }
+      end
+
       # Gasto del mes (confirmado y pendiente) por categoría y subcategoría.
       def expenses_for_month(account_id:, month:, year:)
         ::Transaction.where(account_id: account_id, month: month, year: year, transaction_type: "expense",

@@ -31,6 +31,16 @@ module Finanzas
         raise Finanzas::Errors::InvalidTransaction, e.message
       end
 
+      # Quita la aplicación de la metadata de la transacción y, si new_balance viene, devuelve ese saldo a la deuda.
+      def unapply!(transaction_id:, debt_id: nil, new_balance: nil)
+        transaction = ::Transaction.find(transaction_id)
+        meta = transaction.metadata.is_a?(Hash) ? transaction.metadata : {}
+        transaction.update!(metadata: meta.except("debt_application"))
+        ::Debt.find(debt_id).update!(current_balance: new_balance) if debt_id && new_balance
+      rescue ActiveRecord::RecordInvalid => e
+        raise Finanzas::Errors::InvalidTransaction, e.message
+      end
+
       # El día (Bogotá) del último ajuste manual del saldo de la deuda hecho con crear_o_editar_deuda, o nil.
       def last_manual_adjustment_on(debt_id:, account_id:)
         events = ::AuditEvent.where(account_id: account_id, record_type: "Debt", record_id: debt_id.to_s,

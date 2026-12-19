@@ -162,6 +162,7 @@ Rails.application.routes.draw do
       # ASC-7: herramientas del cromo (MCP). Solo service account; escrituras auditadas e idempotentes, sin borrados.
       scope "cromo", controller: "cromo", as: "cromo" do
         get  "transactions",                 action: :transactions
+        get  "transactions/:id",             action: :show_transaction
         get  "period_summary",               action: :period_summary
         get  "budget",                       action: :budget
         post "transactions/:id/confirm",     action: :confirm_transaction

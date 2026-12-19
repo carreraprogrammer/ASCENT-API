@@ -54,6 +54,15 @@ module Api
         render json: result
       end
 
+      # GET /api/v1/cromo/transactions/:id — una transacción para explicar su clasificación (ASC-14). Sin la metadata
+      # completa (puede traer el texto del correo).
+      def show_transaction
+        return unless require_scope!("transactions:read")
+
+        render json: { data: Finanzas::Interactors::Cromo::GetTransaction.new.call(account_id: current_account.id,
+                                                                                    id: params[:id]) }
+      end
+
       # GET /api/v1/cromo/period_summary — resumen_periodo
       def period_summary
         return unless require_scope!("transactions:read")
@@ -89,8 +98,9 @@ module Api
         changes = input.slice(*Finanzas::Interactors::Cromo::ReclassifyTransaction::FIELDS,
                               *Finanzas::Interactors::Cromo::ReclassifyTransaction::EXTRAS, :category_code, :subcategory_code)
         # ASC-14: ligar una deuda o una obligación además exige el scope de esa escritura.
-        return if changes[:debt_id].present? && !require_scope!("debts:update")
-        return if changes[:recurring_obligation_id].present? && !require_scope!("recurring_obligations:update")
+        # Desligar (llave presente con null) exige lo mismo.
+        return if changes.key?(:debt_id) && !require_scope!("debts:update")
+        return if changes.key?(:recurring_obligation_id) && !require_scope!("recurring_obligations:update")
 
         audited("reclasificar_transaccion", request_input: changes.merge(id: params[:id])) do
           Finanzas::Interactors::Cromo::ReclassifyTransaction.new.call(account_id: current_account.id, id: params[:id],

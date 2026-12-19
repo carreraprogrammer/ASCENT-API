@@ -41,17 +41,37 @@ module Finanzas
           transaction = @repo.lock_transaction(transaction_id, account_id: account_id)
           raise Finanzas::CromoErrors::NotFound, "movimiento no encontrado" unless transaction
 
-          if transaction[:debt_id] && transaction[:debt_id].to_s != debt_id.to_s && transaction[:application]
-            raise Finanzas::CromoErrors::Invalid, "el movimiento ya está aplicado a otra deuda"
+          linked = transaction[:debt_id]
+          # La aplicación solo está vigente con la deuda ligada.
+          application = linked ? transaction[:application] : nil
+          if linked && linked.to_s != debt_id.to_s
+            raise Finanzas::CromoErrors::Invalid, "el movimiento ya está ligado a otra deuda; desvincúlalo antes"
           end
           # Ya aplicado, o ya ligado a esta deuda antes de existir la aplicación: no se resta otra vez.
-          return if transaction[:application] || transaction[:debt_id].to_s == debt_id.to_s
+          return if application || linked.to_s == debt_id.to_s
 
           debt = @repo.lock_debt(debt_id, account_id: account_id)
           raise Finanzas::CromoErrors::NotFound, "deuda no encontrada" unless debt
 
           application, new_balance = build(type, given, transaction[:amount], debt, account_id, @query_repo.date_of(before))
           @repo.apply!(transaction_id: transaction[:id], debt_id: debt[:id], application: application, new_balance: new_balance)
+        rescue Finanzas::Errors::InvalidTransaction => e
+          raise Finanzas::CromoErrors::Invalid, e.message
+        end
+
+        # Desliga: quita la aplicación de la metadata y devuelve el capital que restó al saldo. Sin aplicación (ligado a
+        # mano o por RegisterDebtPayment) no toca nada; con ajuste manual del saldo tampoco se mueve el saldo.
+        def unapply(account_id:, transaction_id:)
+          transaction = @repo.lock_transaction(transaction_id, account_id: account_id)
+          return unless transaction && transaction[:application]
+
+          application = transaction[:application]
+          new_balance = nil
+          debt = transaction[:debt_id] && @repo.lock_debt(transaction[:debt_id], account_id: account_id)
+          if debt && application["note"] != "manual_balance_adjustment"
+            new_balance = debt[:balance] + application["principal"].to_i
+          end
+          @repo.unapply!(transaction_id: transaction[:id], debt_id: debt && debt[:id], new_balance: new_balance)
         rescue Finanzas::Errors::InvalidTransaction => e
           raise Finanzas::CromoErrors::Invalid, e.message
         end

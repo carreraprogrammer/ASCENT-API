@@ -38,6 +38,9 @@ module Finanzas
           if wanted.key?(:transaction_type)
             @transaction_repo.update(id, { transaction_type: wanted.delete(:transaction_type) }, account_id: account_id)
           end
+          if attrs.key?(:debt_id) && attrs[:debt_id].nil? && before["debt_id"].present?
+            @debt_payment.unapply(account_id: account_id, transaction_id: id)
+          end
           if wanted[:debt_id].present?
             @debt_payment.apply(account_id: account_id, transaction_id: id, debt_id: wanted.delete(:debt_id), before: before,
                                 payment_type: extras[:payment_type], interest: extras[:interest])
