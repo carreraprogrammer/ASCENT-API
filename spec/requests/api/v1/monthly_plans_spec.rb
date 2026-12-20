@@ -19,6 +19,11 @@ RSpec.describe "Monthly Plans API" do
     create(:financial_context, user: user, account: user.default_account, phase: "debt_payoff", strategy: "snowball", reward_pct: 7)
   end
 
+  # La fase se deduce de datos reales: con deuda activa, "debt" exige el fondo inicial ya cubierto.
+  let!(:seed_fund) do
+    create(:savings_goal, user: user, current_amount: Finanzas::Interactors::DerivePhase::SEED_EMERGENCY_FUND)
+  end
+
   describe "POST /api/v1/monthly_plans/generate" do
     it "creates a draft plan using base income and keeps variable income separate" do
       post "/api/v1/monthly_plans/generate", params: { month: 4, year: 2026, mode: "conservative" }, headers: headers

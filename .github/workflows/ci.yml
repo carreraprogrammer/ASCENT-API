@@ -5,8 +5,40 @@ on:
   push:
     branches: [ main ]
 
+permissions:
+  contents: read
+
+# Un commit nuevo en el mismo PR cancela la corrida anterior; en main cada corrida termina.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
+  # Un PR que solo cambia documentación no corre Ruby. Todo lo demás, y main, lo corre completo.
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.files.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: files
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          code=true
+          if [ -n "$BASE_SHA" ]; then
+            files=$(git -c core.quotePath=false diff --no-renames --name-only "$BASE_SHA...$HEAD_SHA")
+            if [ -n "$files" ] && ! grep -qvE '\.md$' <<<"$files"; then code=false; fi
+          fi
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+
   scan_ruby:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04   # ubuntu-latest (26.04) has no prebuilt Ruby 3.3.10 yet
 
     steps:
@@ -20,9 +52,15 @@ jobs:
           bundler-cache: true
 
       - name: Scan for security vulnerabilities (brakeman)
-        run: bin/brakeman --no-pager
+        run: bin/brakeman --no-pager --except EOLRails
+
+      # Rails 8.0 quedó sin soporte el 2026-11-07. Se avisa en cada corrida, sin bloquear, hasta decidir la subida.
+      - name: Warn about an unsupported Rails
+        run: bin/brakeman --no-pager --quiet --test EOLRails || echo "::warning::Brakeman reports this Rails version as unsupported; plan the upgrade"
 
   lint:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04   # ubuntu-latest (26.04) has no prebuilt Ruby 3.3.10 yet
 
     steps:
@@ -39,6 +77,8 @@ jobs:
         run: bin/rubocop -f github
 
   test:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04   # ubuntu-latest (26.04) has no prebuilt Ruby 3.3.10 yet
 
     services:
@@ -77,3 +117,17 @@ jobs:
 
       - name: Run RSpec test suite
         run: bundle exec rspec
+
+  # El único resultado que hay que exigir: en verde si cada trabajo pasó o no hacía falta.
+  ci:
+    needs: [ changes, scan_ruby, lint, test ]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+          CHANGES: ${{ needs.changes.result }}
+        run: |
+          echo "$RESULTS"
+          [ "$CHANGES" = success ] && ! grep -qE 'failure|cancelled' <<<"$RESULTS"

@@ -31,7 +31,7 @@ class WebChatJob < ApplicationJob
       message:        message,
       event_response: event_response,
       prior_messages: prior_messages.presence,
-      skip_history:   skip_history,
+      skip_history:   skip_history
     }.compact.to_json
 
     uri  = URI("#{BRAIN_URL}/agents/app_chat")

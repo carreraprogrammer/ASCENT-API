@@ -47,7 +47,7 @@ RSpec.describe "Planned Expenses API" do
     end
 
     it "returns 422 for a subcategory from another category" do
-      other_category = create(:category, user: user, category_type: "social")
+      other_category = create(:category, user: user, category_type: "necessary")
       other_subcategory = create(:subcategory, category: other_category)
 
       post "/api/v1/planned_expenses",

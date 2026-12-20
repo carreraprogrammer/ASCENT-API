@@ -188,11 +188,12 @@ RSpec.describe Finanzas::Interactors::BuildNightMetrics do
     # pegado en el fallback de 30_000.
     context "con gastos necessary en formato ISO y suficiente historia" do
       let!(:necessary_txns) do
-        # 20 días de gasto necesario dentro de la ventana de 30 días, formato ISO.
-        (1..20).map do |day|
+        # Los 20 días hasta hoy, dentro de la ventana de 30 días, formato ISO.
+        (0..19).map do |ago|
+          day = today - ago
           create(:transaction, account: account, transaction_type: "expense",
-                 status: "confirmed", amount: 50_000, month: 5, year: 2026,
-                 date: format("2026-05-%02d", day), category: cat_necessary)
+                 status: "confirmed", amount: 50_000, month: day.month, year: day.year,
+                 date: day.iso8601, category: cat_necessary)
         end
       end
 

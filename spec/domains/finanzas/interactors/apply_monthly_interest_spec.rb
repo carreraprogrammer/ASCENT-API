@@ -77,9 +77,11 @@ RSpec.describe Finanzas::Interactors::ApplyMonthlyInterest do
              interest_last_applied_on: nil)
     end
 
-    it "skips fully paid debts" do
+    # Una deuda en cero pasa sola a paid_off al guardarse, así que ya no entra en la lista de activas.
+    it "leaves fully paid debts untouched" do
       result = call
-      expect(result[:skipped]).to include(debt.id)
+      expect(result[:applied]).to be_empty
+      expect(debt.reload).to have_attributes(status: "paid_off", current_balance: 0)
     end
   end
 
