@@ -52,7 +52,11 @@ jobs:
           bundler-cache: true
 
       - name: Scan for security vulnerabilities (brakeman)
-        run: bin/brakeman --no-pager
+        run: bin/brakeman --no-pager --except EOLRails
+
+      # Rails 8.0 quedó sin soporte el 2026-11-07. Se avisa en cada corrida, sin bloquear, hasta decidir la subida.
+      - name: Warn about an unsupported Rails
+        run: bin/brakeman --no-pager --quiet --test EOLRails || echo "::warning::Brakeman reports this Rails version as unsupported; plan the upgrade"
 
   lint:
     needs: changes

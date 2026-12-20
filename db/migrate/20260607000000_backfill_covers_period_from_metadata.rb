@@ -12,7 +12,7 @@ class BackfillCoversPeriodFromMetadata < ActiveRecord::Migration[8.0]
         elsif meta["applies_to_month"].present? && meta["applies_to_year"].present?
           [ meta["applies_to_year"].to_i, meta["applies_to_month"].to_i ]
         else
-          [nil, nil]
+          [ nil, nil ]
         end
 
         next unless year.present? && month.present? && year > 0 && month > 0
