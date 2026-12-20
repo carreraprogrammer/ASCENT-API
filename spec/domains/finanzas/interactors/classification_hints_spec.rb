@@ -6,10 +6,10 @@ RSpec.describe Finanzas::Interactors::ClassificationHints do
   let(:user) { create(:user, :confirmed) }
   let(:account_id) { user.default_account.id }
   let(:discretionary) { create(:category, :discretionary) }
-  let(:social) { create(:category, code: "social", category_type: "social", name: "Social") }
+  let(:necessary) { create(:category, category_type: "necessary") }
   let(:almuerzos) { create(:subcategory, category: discretionary, code: "almuerzos", name: "Almuerzos") }
   let(:desayunos) { create(:subcategory, category: discretionary, code: "desayunos", name: "Desayunos") }
-  let(:salidas) { create(:subcategory, category: social, code: "salidas", name: "Salidas") }
+  let(:salidas) { create(:subcategory, category: necessary, code: "salidas", name: "Salidas") }
 
   def register(concept, subcategory, count: 1, status: "confirmed")
     count.times do

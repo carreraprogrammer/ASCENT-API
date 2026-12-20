@@ -46,7 +46,7 @@ class SavingsGoal < ApplicationRecord
       .where(account_id: account_id, active: true)
       .where.not(source_type: "SavingsGoal")
       .maximum(:due_day)
-    max_committed ? [max_committed + 1, 28].min : 28
+    max_committed ? [ max_committed + 1, 28 ].min : 28
   end
 
   def round_contribution(amount)

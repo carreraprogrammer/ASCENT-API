@@ -129,7 +129,6 @@ module Finanzas
           parsed ? [ parsed.strftime("%Y-%m-%d"), parsed.year, parsed.month ] : [ nil, nil, nil ]
         end
       end
-
     end
   end
 end

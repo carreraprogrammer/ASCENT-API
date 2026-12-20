@@ -34,7 +34,7 @@ module Finanzas
           tasa_ahorro:                  tasa_ahorro(goals, base_income),
           dti:                          dti(debts, base_income),
           age_of_money:                 age_of_money(account_id, today),
-          coaching_priority:            coaching_priority(ef, debts),
+          coaching_priority:            coaching_priority(ef, debts)
         }
       end
 

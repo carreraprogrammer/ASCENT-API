@@ -49,12 +49,23 @@ RSpec.describe Auth::Interactors::GmailOauth do
       expect(event.payload["action"]).to eq("reconnect_gmail")
     end
 
-    it "no duplica el aviso si ya estaba marcada" do
-      create_connection(reconnect_required_at: 2.days.ago)
+    it "no duplica el aviso mientras la tarjeta anterior siga pendiente" do
+      create_connection
+      described_class.fresh_connection(account_id: account.id) rescue nil
 
       expect {
         described_class.fresh_connection(account_id: account.id) rescue nil
       }.not_to change { AgentUiEvent.where(account_id: account.id).count }
+    end
+
+    it "vuelve a avisar si la tarjeta anterior ya se consumió" do
+      create_connection
+      described_class.fresh_connection(account_id: account.id) rescue nil
+      AgentUiEvent.where(account_id: account.id).update_all(consumed_at: Time.current)
+
+      expect {
+        described_class.fresh_connection(account_id: account.id) rescue nil
+      }.to change { AgentUiEvent.where(account_id: account.id).count }.by(1)
     end
   end
 
